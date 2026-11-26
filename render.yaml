@@ -1,0 +1,30 @@
+# Déploiement Render (« Blueprint ») : un service web permanent + un disque pour la base de données.
+# Coût indicatif : offre Starter 7 USD/mois + disque 1 Go 0,25 USD/mois. L'offre gratuite ne convient PAS (pas de disque : données perdues).
+services:
+  - type: web
+    name: bbl-energy
+    runtime: node
+    plan: starter
+    region: frankfurt
+    buildCommand: node build.js
+    startCommand: node server/server.js --auto-init
+    healthCheckPath: /api/health
+    disk:
+      name: bbl-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: NODE_NO_WARNINGS
+        value: "1"
+      - key: DATA_DIR
+        value: /var/data
+      - key: TRUST_PROXY
+        value: "1"
+      - key: FORCE_SECURE_COOKIE
+        value: "1"
+      - key: ADMIN_LOGIN
+        value: admin
+      - key: ADMIN_PASSWORD
+        sync: false   # demandé au client lors de la création : son mot de passe administrateur (10 caractères minimum)

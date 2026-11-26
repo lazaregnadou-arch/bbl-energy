@@ -1,0 +1,7 @@
+# Caddy obtient et renouvelle automatiquement le certificat HTTPS (Let's Encrypt).
+# Remplacez app.bbl-energy.ci par votre nom de domaine (enregistrement DNS A vers le serveur).
+# Lancer le serveur Node avec : TRUST_PROXY=1 HOST=127.0.0.1 node server/server.js
+app.bbl-energy.ci {
+	encode gzip
+	reverse_proxy 127.0.0.1:8080
+}

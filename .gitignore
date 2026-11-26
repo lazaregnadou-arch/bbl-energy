@@ -1,0 +1,13 @@
+data/
+node_modules/
+*.bak
+
+# Fichier généré par build.js
+dist/
+
+# Secrets et configuration locale
+.env
+.env.*
+
+# Journaux
+*.log

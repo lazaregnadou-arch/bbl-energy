@@ -1,0 +1,21 @@
+# Service systemd (Linux) — copier dans /etc/systemd/system/ puis :
+#   sudo systemctl daemon-reload && sudo systemctl enable --now bbl-energy
+[Unit]
+Description=BBL Energy - application commerciale
+After=network.target
+
+[Service]
+Type=simple
+User=bbl
+WorkingDirectory=/opt/bbl-energy
+Environment=NODE_NO_WARNINGS=1
+Environment=PORT=8080
+Environment=HOST=127.0.0.1
+Environment=TRUST_PROXY=1
+Environment=DATA_DIR=/opt/bbl-energy/data
+ExecStart=/usr/bin/node server/server.js
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

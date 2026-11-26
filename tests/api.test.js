@@ -1,0 +1,119 @@
+/* Tests du serveur (authentification, droits, filtrage, atomicité, sauvegardes) — node --test tests/ */
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { spawn, execFileSync } = require('node:child_process');
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+const ROOT = path.resolve(__dirname, '..');
+const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'bbl-api-'));
+const PORT = 18000 + Math.floor(Math.random() * 1000);
+const BASE = 'http://127.0.0.1:' + PORT + '/api/';
+let srv, CREDS = {};
+const env = Object.assign({}, process.env, { DATA_DIR: DATA, PORT: String(PORT), HOST: '127.0.0.1', NODE_NO_WARNINGS: '1' });
+
+class Client {
+  constructor() { this.cookie = ''; }
+  async req(p, body, method, headers) {
+    const r = await fetch(BASE + p, { method: method || (body ? 'POST' : 'GET'), headers: Object.assign({ 'Content-Type': 'application/json', 'X-BBL': '1', Cookie: this.cookie }, headers || {}), body: body ? JSON.stringify(body) : undefined });
+    const sc = r.headers.get('set-cookie'); if (sc) this.cookie = sc.split(';')[0];
+    const txt = await r.text(); let j = null; try { j = txt ? JSON.parse(txt) : null; } catch (e) { j = txt; }
+    return { status: r.status, body: j };
+  }
+  async login(l) { const r = await this.req('login', { login: l, password: CREDS[l].pw }); assert.equal(r.status, 200, JSON.stringify(r.body));
+    if (r.body.user.mustChange) { const np = 'Nouveau-' + l + '-2026!'; const c = await this.req('password', { old: CREDS[l].pw, password: np }); assert.equal(c.status, 200); CREDS[l].pw = np; } return r.body.user; }
+  cmd(cmd, payload) { return this.req('cmd', { cmd, payload }); }
+}
+
+test.before(async () => {
+  execFileSync(process.execPath, [path.join(ROOT, 'server/server.js'), '--init', '--demo'], { env, stdio: 'pipe' });
+  fs.readFileSync(path.join(DATA, 'IDENTIFIANTS_INITIAUX.txt'), 'utf8').split('\n').forEach(l => { const m = /^(\w+)\s+(\S+)\s+(\S+-\S+-\S+)/.exec(l); if (m) CREDS[m[2]] = { role: m[1], pw: m[3] }; });
+  srv = spawn(process.execPath, [path.join(ROOT, 'server/server.js')], { env, stdio: 'pipe' });
+  for (let i = 0; i < 60; i++) { try { const r = await fetch(BASE + 'health'); if (r.ok) return; } catch (e) { } await new Promise(r => setTimeout(r, 150)); }
+  throw new Error('serveur non démarré');
+});
+test.after(() => { srv && srv.kill(); });
+
+test('page servie avec en-têtes de sécurité ; santé ; non connecté', async () => {
+  const r = await fetch('http://127.0.0.1:' + PORT + '/'); assert.equal(r.status, 200); assert.match(r.headers.get('content-security-policy'), /frame-ancestors 'none'/);
+  assert.match(await r.text(), /BBL ENERGY/);
+  const c = new Client(); assert.equal((await c.req('me')).body.user, null); assert.equal((await c.req('state')).status, 401);
+});
+
+test('connexion : mauvais mot de passe refusé, limitation des tentatives, cookie HttpOnly', async () => {
+  const c = new Client();
+  assert.equal((await c.req('login', { login: 'awa', password: 'faux' })).status, 401);
+  const r = await fetch(BASE + 'login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-BBL': '1' }, body: JSON.stringify({ login: 'admin', password: CREDS.admin.pw }) });
+  assert.match(r.headers.get('set-cookie'), /HttpOnly; SameSite=Strict/);
+  for (let i = 0; i < 8; i++) await c.req('login', { login: 'gbeke', password: 'x' + i });
+  assert.equal((await c.req('login', { login: 'gbeke', password: CREDS.gbeke.pw })).status, 429);
+});
+
+test('mot de passe provisoire : aucune opération avant changement', async () => {
+  const c = new Client(); const r = await c.req('login', { login: 'koffi', password: CREDS.koffi.pw }); assert.equal(r.body.user.mustChange, true);
+  assert.equal((await c.cmd('notifRead', { to: 'com1' })).status, 403);
+  assert.equal((await c.req('password', { old: CREDS.koffi.pw, password: 'court' })).status, 400);
+  const np = 'Koffi-Terrain-2026'; assert.equal((await c.req('password', { old: CREDS.koffi.pw, password: np })).status, 200); CREDS.koffi.pw = np;
+  assert.equal((await c.cmd('notifRead', { to: 'com1' })).status, 200);
+});
+
+test('protection CSRF : POST sans en-tête applicatif refusé', async () => {
+  const c = new Client(); await c.login('admin');
+  const r = await c.req('cmd', { cmd: 'funding', payload: {} }, 'POST', { 'X-BBL': '' }); assert.equal(r.status, 403);
+});
+
+test('filtrage : un distributeur ne reçoit que ses données', async () => {
+  const c = new Client(); await c.login('adjame'); const st = (await c.req('state')).body.state;
+  assert.ok(st.sales.length > 0 && st.sales.every(s => s.seller === 'org:d1'));
+  assert.ok(!st.stock.dir && !st.stock['org:d2']); assert.equal(st.audit.length, 0);
+  assert.ok(st.versements.every(v => v.org === 'd1')); assert.ok(st.orgs.every(o => ['dir', 'd1', 'p1'].includes(o.id)));
+});
+
+test('droits serveur : un distributeur ne peut pas approuver ; double approbation impossible ; échec sans effet', async () => {
+  const d = new Client(); await d.login('adjame'); const m = new Client(); await m.login('admin');
+  const r = await d.cmd('mvRequest', { type: 'Approvisionnement', to: 'org:d1', lines: [{ sku: 'BBL-NRG-250', units: 48 }] }); assert.equal(r.status, 200, JSON.stringify(r.body));
+  const id = r.body.result.id;
+  const ko = await d.cmd('mvApprove', { id }); assert.equal(ko.status, 400); assert.match(ko.body.error, /non autorisée/);
+  const v0 = (await m.req('state')).body.v;
+  assert.equal((await m.cmd('mvApprove', { id })).status, 200);
+  const again = await m.cmd('mvApprove', { id }); assert.equal(again.status, 400);
+  const v1 = (await m.req('state')).body.v; assert.equal(v1, v0 + 1, 'un refus ne crée pas de version');
+  const adm = (await m.req('admin/info')).body; assert.ok(adm.history.some(h => !h.ok && h.cmd === 'mvApprove'));
+});
+
+test('concurrence : deux expéditions simultanées du même mouvement → une seule acceptée', async () => {
+  const m = new Client(); await m.login('admin');
+  const st = (await m.req('state')).body.state; const mv = st.moves.find(x => x.status === 'approuvé' && x.from === 'dir'); assert.ok(mv);
+  const before = st.stock.dir[mv.lines[0].sku];
+  const [a, b] = await Promise.all([m.cmd('mvShip', { id: mv.id }), m.cmd('mvShip', { id: mv.id })]);
+  assert.deepEqual([a.status, b.status].sort(), [200, 400]);
+  const after = (await m.req('state')).body.state.stock.dir[mv.lines[0].sku]; assert.equal(after, before - mv.lines[0].units);
+});
+
+test('photo justificative stockée côté serveur et consultable par un utilisateur connecté', async () => {
+  const d = new Client(); await d.login('adjame');
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const r = await d.cmd('defDeclare', { loc: 'org:d1', sku: 'BBL-TRB', packs: 1, motif: 'Autre motif', photo: true, photoData: png }); assert.equal(r.status, 200, JSON.stringify(r.body));
+  const def = r.body.state.defects.find(x => x.id === r.body.result.id); assert.ok(def.photoId);
+  const ph = await fetch(BASE + 'photo/' + def.photoId, { headers: { Cookie: d.cookie } }); assert.equal(ph.status, 200); assert.equal(ph.headers.get('content-type'), 'image/png');
+  assert.equal((await fetch(BASE + 'photo/' + def.photoId)).status, 401);
+});
+
+test('comptes : création par le manager uniquement, mot de passe provisoire, désactivation effective', async () => {
+  const m = new Client(); await m.login('admin'); const d = new Client(); await d.login('ivoireboissons');
+  assert.equal((await d.req('admin/users')).status, 403);
+  const r = await m.req('admin/users', { action: 'create', login: 'didier.konan', display: 'Didier Konan', role: 'cdi', ref: 'ci3' }); assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.ok(r.body.password && r.body.users.some(u => u.login === 'didier.konan'));
+  CREDS['didier.konan'] = { pw: r.body.password }; const c = new Client(); await c.login('didier.konan');
+  const st = (await c.req('state')).body.state; assert.equal(st.comm.length, 0); assert.ok(st.sales.every(s => s.agent === 'ci3'));
+  const bad = await m.req('admin/users', { action: 'create', login: 'x.y', role: 'pdv', ref: 'nexistepas' }); assert.equal(bad.status, 400);
+  const id = r.body.users.find(u => u.login === 'didier.konan').id;
+  await m.req('admin/users', { action: 'toggle', id }); assert.equal((await c.req('state')).status, 401);
+});
+
+test('sauvegarde complète et restauration d’un point de restauration', async () => {
+  const m = new Client(); await m.login('admin');
+  const bk = await m.req('admin/backup'); assert.equal(bk.status, 200); assert.equal(bk.body.app, 'bbl-energy'); assert.ok(bk.body.state.sales.length > 0); assert.ok(bk.body.users.every(u => !u.hash && !u.salt));
+  const info = (await m.req('admin/info')).body; const snap = info.snapshots[info.snapshots.length - 1];
+  const r = await m.req('admin/restore', { version: snap.version }); assert.equal(r.status, 200); assert.ok(r.body.v > info.v);
+  assert.ok(fs.readdirSync(path.join(DATA, 'backups')).some(f => f.includes('avant-restauration')));
+});

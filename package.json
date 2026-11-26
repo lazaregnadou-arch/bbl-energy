@@ -1,0 +1,15 @@
+{
+  "name": "bbl-energy-app",
+  "version": "7.0.0",
+  "description": "BBL Energy — application commerciale (stocks, ventes, encaissements, commissions, réseau, terrain)",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "build": "node build.js",
+    "test": "node --test \"tests/*.test.js\"",
+    "init:demo": "node server/server.js --init --demo",
+    "init:prod": "node server/server.js --init",
+    "start": "node server/server.js"
+  }
+}
