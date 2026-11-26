@@ -154,8 +154,9 @@ function exportPayload() { return { app: 'bbl-energy', format: 1, exported: new 
   users: db.prepare('SELECT id, login, display, role, ref, active, created, last_login FROM users').all() }; }
 let lastBackupV = -1;
 setInterval(() => { try { if (VERSION !== lastBackupV) { fileBackup(); lastBackupV = VERSION; } } catch (e) { log('Sauvegarde automatique en échec :', e.message); } }, BACKUP_HOURS * 3600e3).unref();
-try { fileBackup('demarrage'); lastBackupV = VERSION; } catch (e) { log('Sauvegarde de démarrage en échec :', e.message); }
-snapshot('Démarrage du serveur');
+/* Sauvegarde et point de restauration de démarrage : faits seulement une fois le port obtenu (voir server.listen),
+   pour qu'une seconde instance lancée par erreur sur la même base n'y écrive rien avant d'échouer. */
+function startupBackup() { try { fileBackup('demarrage'); lastBackupV = VERSION; } catch (e) { log('Sauvegarde de démarrage en échec :', e.message); } snapshot('Démarrage du serveur'); }
 
 /* ---------- Sessions ---------- */
 const sha = s => crypto.createHash('sha256').update(s).digest('hex');
@@ -308,6 +309,13 @@ const server = http.createServer(async (req, res) => {
     return err(req, res, 404, 'Page introuvable.');
   } catch (e) { if (e.biz) return err(req, res, 400, e.message); log('ERREUR', p, e.stack); return err(req, res, 500, 'Erreur technique.'); }
 });
-server.listen(PORT, HOST, () => log(`BBL Energy — serveur démarré sur http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT} · base ${DB_FILE} · version des données ${VERSION}${STATE.demo ? ' · DONNÉES DE DÉMONSTRATION' : ''}`));
+server.on('error', e => {
+  if (e.code === 'EADDRINUSE') console.error('Le port ' + PORT + ' est déjà utilisé : BBL Energy (ou un autre programme) tourne sans doute déjà.\n' +
+    'Ouvrez http://localhost:' + PORT + ' ou fermez l’autre fenêtre du serveur. Pour utiliser un autre port : variable PORT (ex. PORT=8081). Aucune donnée n’a été modifiée.');
+  else if (e.code === 'EACCES') console.error('Accès refusé au port ' + PORT + ' (port réservé ou interdit). Choisissez un autre port avec la variable PORT. Aucune donnée n’a été modifiée.');
+  else console.error('Démarrage impossible : ' + e.message);
+  try { db.close(); } catch (x) { } process.exit(1);
+});
+server.listen(PORT, HOST, () => { startupBackup(); log(`BBL Energy — serveur démarré sur http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT} · base ${DB_FILE} · version des données ${VERSION}${STATE.demo ? ' · DONNÉES DE DÉMONSTRATION' : ''}`); });
 const stop = () => { log('Arrêt du serveur…'); try { fileBackup('arret'); } catch (e) { } server.close(); db.close(); process.exit(0); };
 process.on('SIGINT', stop); process.on('SIGTERM', stop);
