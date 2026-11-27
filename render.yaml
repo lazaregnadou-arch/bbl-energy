@@ -1,10 +1,13 @@
-# Déploiement Render (« Blueprint ») : un service web permanent + un disque pour la base de données.
-# Coût indicatif : offre Starter 7 USD/mois + disque 1 Go 0,25 USD/mois. L'offre gratuite ne convient PAS (pas de disque : données perdues).
+# Déploiement Render (« Blueprint ») : un service web permanent + un disque persistant pour la base de données.
+# La base SQLite (comptes, données, PHOTOS, rapports) et les sauvegardes sont écrites dans DATA_DIR = /var/data (disque persistant).
+# L'offre gratuite ne convient PAS : pas de disque (données perdues à chaque redémarrage) et mise en veille (pas de rapports à 08h00).
+# Avec un disque, Render n'autorise qu'une seule instance : ne pas activer la mise à l'échelle horizontale.
 services:
   - type: web
     name: bbl-energy
     runtime: node
     plan: starter
+    autoDeploy: false      # production : déploiement MANUEL uniquement, après validation de la recette
     region: frankfurt
     buildCommand: node build.js
     startCommand: node server/server.js --auto-init
@@ -27,4 +30,11 @@ services:
       - key: ADMIN_LOGIN
         value: admin
       - key: ADMIN_PASSWORD
-        sync: false   # demandé au client lors de la création : son mot de passe administrateur (10 caractères minimum)
+        sync: false   # OBLIGATOIRE au premier démarrage : mot de passe administrateur (10 caractères minimum) ; sans lui, le démarrage est refusé
+      - key: BACKUP_KEEP
+        value: "30"   # sauvegardes des données conservées (une toutes les 6 h)
+      - key: DB_BACKUP_KEEP
+        value: "7"    # copies intégrales quotidiennes de la base (photos comprises)
+      # Rapports IA : rédaction automatique sans service externe par défaut.
+      # Pour activer la reformulation par IA APRÈS validation du DCM (fournisseur, coûts, conservation), ajouter dans
+      # le tableau de bord Render : AI_PROVIDER=anthropic et AI_API_KEY=<clé secrète>. Ne jamais écrire la clé dans ce fichier.

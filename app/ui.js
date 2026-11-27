@@ -33,26 +33,30 @@ function saveLocal() {
 window.addEventListener('storage', function (e) { if (MODE === 'local' && e.key === KEY && e.newValue) { try { bindState(JSON.parse(e.newValue)); render(); toast('Données mises à jour depuis un autre onglet'); } catch (x) { } } });
 function localActor() {
   var r = S.role, s = S.session;
+  if (r === 'dg' || r === 'daf' || r === 'rcom') return { role: r, ref: r + '1' };
+  if (r === 'gsenior') return { role: 'gsenior', ref: 'gs1' }; if (r === 'gest') return { role: 'gest', ref: s.gest || 'g1' };
   return r === 'manager' ? { role: 'manager', ref: 'mgr1' } : r === 'commercial' ? { role: 'commercial', ref: s.com } : r === 'distributeur' ? { role: 'distributeur', ref: s.org }
     : r === 'partenaire' ? { role: 'partenaire', ref: s.partner } : r === 'pdv' ? { role: 'pdv', ref: s.pdv } : { role: 'cdi', ref: s.cdi };
 }
 
 /* ---------- Exécution d'une opération (atomique dans les deux modes) ---------- */
-var OFFLINE_OK = { visitFinish: 1, pdvCreate: 1 };
+var OFFLINE_OK = { visitStart: 1, visitFinish: 1, pdvCreate: 1 };
 async function run(cmd, payload, opts) {
   opts = opts || {};
   if (SV.busy) return null;
+  // identifiant unique d'opération : une retransmission (réseau coupé, réponse perdue) n'est appliquée qu'une fois par le serveur
+  if (OFFLINE_OK[cmd] && !payload.opId) payload.opId = 'OP-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
   if (MODE === 'local') {
     var snap = JSON.stringify(S);
-    try { var r = runCommand(cmd, payload, localActor()); saveLocal(); if (r.msg && !r.quiet) toast(r.msg); if (opts.close !== false) closeSheet(); return r; }
+    try { var r = runCommand(cmd, payload, localActor()); saveLocal(); if (r.msg && !r.quiet && !opts.silent) toast(r.msg); if (opts.close !== false) closeSheet(); return r; }
     catch (e) { bindState(JSON.parse(snap)); if (e.biz) { toast(e.message); return null; } console.error(e); toast('Erreur technique : ' + e.message + ' — opération annulée, données inchangées.'); return null; }
   }
   setBusy(true);
   try {
     var res = await api('cmd', { cmd: cmd, payload: payload });
-    applyServer(res); if (res.result && res.result.msg && !res.result.quiet) toast(res.result.msg); if (opts.close !== false) closeSheet(); return res.result || {};
+    applyServer(res); if (res.result && res.result.msg && !res.result.quiet && !opts.silent) toast(res.result.msg); if (opts.close !== false) closeSheet(); return res.result || {};
   } catch (e) {
-    if (e.offline && OFFLINE_OK[cmd]) { queueOffline(cmd, payload); if (opts.close !== false) closeSheet(); toast('Hors connexion : opération gardée sur ce téléphone, envoi automatique au retour du réseau.'); return { queued: true }; }
+    if (e.offline && OFFLINE_OK[cmd]) { queueOffline(cmd, payload); if (opts.close !== false) closeSheet(); if (!opts.silent) toast('Hors connexion : opération gardée sur ce téléphone, envoi automatique au retour du réseau (heures réelles conservées).'); return { queued: true }; }
     if (!e.auth) toast(e.message); return null;
   } finally { setBusy(false); render(); }
 }
@@ -97,7 +101,7 @@ function systemNotify(n) { try { if ('Notification' in window && Notification.pe
 function obKey() { return 'bbl_outbox_' + (ME ? ME.login : 'x'); }
 function loadOutbox() { try { SV.outbox = JSON.parse(localStorage.getItem(obKey()) || '[]'); SV.failed = JSON.parse(localStorage.getItem(obKey() + '_ko') || '[]'); } catch (e) { SV.outbox = []; } }
 function saveOutbox() { try { localStorage.setItem(obKey(), JSON.stringify(SV.outbox)); localStorage.setItem(obKey() + '_ko', JSON.stringify(SV.failed)); } catch (e) { toast('Mémoire du téléphone pleine : synchronisez dès que possible.'); } }
-function queueOffline(cmd, payload) { payload.offline = true; payload.ts = payload.ts || Date.now(); SV.outbox.push({ id: ref('Q'), cmd: cmd, payload: payload, ts: Date.now() }); saveOutbox(); renderTop(); }
+function queueOffline(cmd, payload) { payload.offline = true; payload.ts = payload.ts || Date.now(); payload.opId = payload.opId || 'OP-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10); SV.outbox.push({ id: ref('Q'), cmd: cmd, payload: payload, ts: Date.now() }); saveOutbox(); renderTop(); }
 async function flushOutbox() {
   if (!SV.outbox.length || SV.flushing) return; SV.flushing = true;
   try { while (SV.outbox.length) { var q = SV.outbox[0];
@@ -356,14 +360,14 @@ function reqSheet() {
 }
 
 /* ============ Espace Manager (administration + supervision) ============ */
-var MGR_TABS = [['dash', 'Tableau de bord'], ['val', 'Validations'], ['def', 'Défectueux'], ['bi', 'WoW / MoM'], ['fin', 'Encaissements'], ['comm', 'Commissions'], ['ctr', 'Contrats'], ['net', 'Réseaux'], ['map', 'Carte'], ['cap', 'Conquête'], ['stock', 'Stocks'], ['alerts', 'Alertes'], ['par', 'Paramètres']];
+var MGR_TABS = [['dash', 'Tableau de bord'], ['val', 'Validations'], ['def', 'Défectueux'], ['bi', 'WoW / MoM'], ['fin', 'Encaissements'], ['comm', 'Commissions'], ['ctr', 'Contrats'], ['net', 'Réseaux'], ['map', 'Carte'], ['cap', 'Conquête'], ['stock', 'Stocks'], ['vis', 'Visibilité'], ['hours', 'Horaires'], ['rpt', 'Rapports IA'], ['alerts', 'Alertes'], ['par', 'Paramètres']];
 var brandHdr = function (sub, extra) { return '<div class="hdr"><div class="row"><img src="' + LOGO + '" alt="BBL" style="height:38px;width:auto"><div><div class="logo" style="font-size:17px">BBL ENERGY</div><div class="sub">' + sub + '</div></div><div class="sp"></div>' + (extra || '') + '</div></div>'; };
 var bell = function (to) { var n = unread(to); return '<button class="icon-btn" aria-label="Notifications" data-a="notifs" data-x="' + to + '">' + I.bell + (n ? '<span class="badge">' + n + '</span>' : '') + '</button>'; };
 function vManager() {
   var al = computeAlerts(); var pend = S.moves.filter(function (m) { return m.status === 'en attente'; }).length; var pv = S.versements.filter(function (v) { return v.status === 'à confirmer'; }).length;
   var tabs = '<div class="tabs" role="tablist">' + MGR_TABS.map(function (x) { var k = x[0]; return '<button role="tab" class="' + (UI.mgr === k ? 'on' : '') + '" data-a="tab" data-x="mgr:' + k + '">' + x[1] + (k === 'alerts' && al.length ? ' <span class="chip r" style="padding:2px 6px">' + al.length + '</span>' : '') + (k === 'val' && pend ? ' <span class="chip y" style="padding:2px 6px">' + pend + '</span>' : '') + (k === 'fin' && pv ? ' <span class="chip y" style="padding:2px 6px">' + pv + '</span>' : '') + '</button>'; }).join('') + '</div>';
-  var V = { par: mPar, val: mVal, def: mDef, dash: mDash, bi: mBI, fin: mFin, comm: mComm, ctr: mCtr, net: mNet, map: mMap, cap: mCap, stock: mStock, alerts: mAlerts }[UI.mgr] || mDash;
-  return brandHdr('Espace Manager · administration et supervision', bell('mgr')) + '<main>' + tabs + V(al) + '</main>';
+  var V = { par: mPar, val: mVal, def: mDef, dash: mDash, bi: mBI, fin: mFin, comm: mComm, ctr: mCtr, net: mNet, map: mMap, cap: mCap, stock: mStock, alerts: mAlerts, vis: visModule, hours: function () { return hoursPanel(); }, rpt: reportsPanel }[UI.mgr] || mDash;
+  return brandHdr('Espace DCM (Manager BBL) · administration et supervision', bell('mgr')) + '<main>' + tabs + V(al) + '</main>';
 }
 function weeklyEnc(n, filt) { n = n || 10; var C = cashVers(); return Array.from({ length: n }, function (_, i) { var w = weekWindow(n - 1 - i); return { l: i === n - 1 ? 'S' : 'S-' + (n - 1 - i), v: C.filter(function (v) { return v.ts >= w[0] && v.ts < w[1] && (!filt || filt(v)); }).reduce(function (x, v) { return x + v.amount; }, 0) }; }); }
 function mDash(al) {
@@ -539,8 +543,9 @@ function mAlerts(L) {
 /* ---------- Paramètres et administration ---------- */
 function mPar() {
   var pr = S.params; var t = UI.par;
-  var sub = '<div class="seg mb8" style="font-size:12px;flex-wrap:wrap">' + [['gen', 'Général'], ['team', 'Équipe & catalogue'], ['log', 'Journal']].concat(MODE === 'server' ? [['acc', 'Comptes'], ['bak', 'Sauvegardes']] : [['bak', 'Sauvegarde']]).map(function (x) { return '<button class="' + (t === x[0] ? 'on' : '') + '" data-a="partab" data-x="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>';
+  var sub = '<div class="seg mb8" style="font-size:12px;flex-wrap:wrap">' + [['gen', 'Général'], ['team', 'Équipe & catalogue'], ['pf', 'Portefeuilles'], ['log', 'Journal']].concat(MODE === 'server' ? [['acc', 'Comptes'], ['bak', 'Sauvegardes']] : [['bak', 'Sauvegarde']]).map(function (x) { return '<button class="' + (t === x[0] ? 'on' : '') + '" data-a="partab" data-x="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>';
   if (t === 'team') return sub + parTeam();
+  if (t === 'pf') return sub + parPortfolios();
   if (t === 'log') return sub + parLog();
   if (t === 'acc') return sub + parAccounts();
   if (t === 'bak') return sub + parBackup();
@@ -579,15 +584,20 @@ function parBackup() {
   var B = UI.bak;
   if (!B) { loadAdmin('bak'); return '<div class="card small muted">Chargement…</div>'; }
   return '<div class="card"><b class="small">Sauvegardes du serveur</b><div class="xs muted mt8">Base : ' + esc(B.db) + ' · version des données ' + B.v + ' · ' + B.commands + ' opérations journalisées · sauvegarde automatique toutes les ' + B.autoHours + ' h (conservées : ' + B.keep + ').</div>' +
-    '<a class="btn mt8" href="api/admin/backup" download>Télécharger une sauvegarde complète maintenant</a>' +
+    '<a class="btn mt8" href="api/admin/backup" download>Télécharger une sauvegarde des données (JSON)</a>' +
+    '<a class="btn line mt8" href="api/admin/backup-db" download>Télécharger la copie intégrale de la base (photos, rapports et comptes compris)</a>' +
+    '<div class="xs muted mt8">Copies intégrales quotidiennes sur le serveur : ' + esc((B.dbBackups || []).slice(0, 3).join(', ') || 'aucune') + '</div>' +
     '<label class="btn line mt8" style="cursor:pointer">Restaurer depuis un fichier…<input type="file" accept="application/json,.json" class="hide" data-ch="srvrestore"></label>' +
     '<p class="xs muted mt8">Toute restauration crée une nouvelle version : l’état précédent reste récupérable.</p></div>' +
     '<div class="card"><b class="small">Points de restauration</b>' + (B.snapshots.map(function (s) { return '<div class="it" style="padding:7px 0"><div class="small" style="flex:1">Version ' + s.version + ' · ' + dt(s.ts) + '<div class="xs muted">' + esc(s.reason) + ' · ' + Math.round(s.size / 1024) + ' Ko</div></div><button class="chip y" data-a="snaprestore" data-x="' + s.version + '">Restaurer</button></div>'; }).join('') || '<div class="xs muted mt8">Aucun</div>') + '</div>' +
     '<div class="card"><b class="small">Journal technique (dernières opérations)</b>' + B.history.map(function (h) { return '<div class="it" style="padding:6px 0"><div class="xs" style="flex:1"><b>' + esc(h.cmd) + '</b> · ' + esc(h.login) + ' · v' + h.version + (h.ok ? '' : ' · <span style="color:#B83227">refusée : ' + esc(h.error) + '</span>') + '<div class="muted">' + dt(h.ts) + ' · ' + esc(h.ip || '') + '</div></div></div>'; }).join('') + '<button class="btn line sm mt8" data-a="bakreload">Actualiser</button></div>';
 }
-var ROLE_LBL = { manager: 'Manager BBL', commercial: 'Commercial BBL', distributeur: 'Distributeur', partenaire: 'Partenaire', pdv: 'Point de vente', cdi: 'Commercial interne' };
+var ROLE_LBL = { manager: 'DCM — Manager BBL', dg: 'Directeur Général', daf: 'DAF', rcom: 'Responsable Communication', gsenior: 'Gestionnaire Senior', gest: 'Gestionnaire', commercial: 'Commercial BBL', distributeur: 'Distributeur', partenaire: 'Partenaire', pdv: 'Point de vente', cdi: 'Commercial externe (partenaire / distributeur)' };
 function refOptions(role) {
   if (role === 'manager') return S.users.filter(function (u) { return u.role === 'MGR'; }).map(function (u) { return [u.id, u.name]; });
+  if (role === 'dg' || role === 'daf' || role === 'rcom') return S.users.filter(function (u) { return u.role === role.toUpperCase(); }).map(function (u) { return [u.id, u.name]; });
+  if (role === 'gsenior') return S.users.filter(function (u) { return u.role === 'GSEN'; }).map(function (u) { return [u.id, u.name]; });
+  if (role === 'gest') return S.users.filter(function (u) { return u.role === 'GEST'; }).map(function (u) { return [u.id, u.name + ' · ' + (((S.portfolios || []).find(function (p) { return p.id === u.pf; }) || {}).name || 'sans portefeuille')]; });
   if (role === 'commercial') return COMS().map(function (u) { return [u.id, u.name]; });
   if (role === 'distributeur' || role === 'partenaire') return ACTORS().filter(function (o) { return o.type === (role === 'distributeur' ? 'Distributeur' : 'Partenaire'); }).map(function (o) { return [o.id, shortName(o.id)]; });
   if (role === 'cdi') return S.users.filter(function (u) { return u.role === 'CDI'; }).map(function (u) { return [u.id, u.name + ' · ' + shortName(u.org)]; });
@@ -599,7 +609,7 @@ function parAccounts() {
   var role = UI.accRole || 'commercial';
   return '<div class="note g mb8">Chaque personne a son propre compte. Le profil et le périmètre sont attribués ici et contrôlés par le serveur à chaque opération.</div>' +
     '<div class="card list">' + A_.map(function (u) { return '<div class="it" style="flex-wrap:wrap"><div style="flex:1;min-width:150px"><div class="t">' + esc(u.display) + ' <span class="xs muted">(' + esc(u.login) + ')</span></div><div class="xs muted">' + (ROLE_LBL[u.role] || u.role) + ' · ' + esc(u.refLabel || u.ref) + ' · dernière connexion ' + (u.lastLogin ? dt(u.lastLogin) : 'jamais') + '</div></div>' +
-      '<span class="row" style="gap:4px"><span class="chip ' + (u.active ? '' : 'r') + '">' + (u.active ? 'actif' : 'désactivé') + '</span>' + (u.login !== ME.login ? '<button class="chip n" data-a="accpw" data-x="' + u.id + '">Mot de passe</button><button class="chip ' + (u.active ? 'r' : 'g') + '" data-a="acctoggle" data-x="' + u.id + '">' + (u.active ? 'Désactiver' : 'Activer') + '</button>' : '') + '</span></div>'; }).join('') + '</div>' +
+      '<span class="row" style="gap:4px"><span class="chip ' + (u.active ? '' : 'r') + '">' + (u.active ? 'actif' : 'désactivé') + '</span>' + (u.login !== ME.login ? '<button class="chip n" data-a="accupd" data-x="' + u.id + '">Profil</button><button class="chip n" data-a="accpw" data-x="' + u.id + '">Mot de passe</button><button class="chip ' + (u.active ? 'r' : 'g') + '" data-a="acctoggle" data-x="' + u.id + '">' + (u.active ? 'Désactiver' : 'Activer') + '</button>' : '') + '</span></div>'; }).join('') + '</div>' +
     '<div class="card"><b class="small">Nouveau compte</b><div class="grid2"><div><label class="f" for="ac_l">Identifiant</label><input id="ac_l" class="inp" autocomplete="off" placeholder="ex. koffi.nguessan" value="' + esc(UI.accL || '') + '"></div><div><label class="f" for="ac_d">Nom affiché</label><input id="ac_d" class="inp" value="' + esc(UI.accD || '') + '"></div></div>' +
     '<label class="f" for="ac_r">Profil</label><select id="ac_r" class="inp" data-ch="accrole">' + Object.keys(ROLE_LBL).map(function (r) { return '<option value="' + r + '"' + (r === role ? ' selected' : '') + '>' + ROLE_LBL[r] + '</option>'; }).join('') + '</select>' +
     '<label class="f" for="ac_ref">Périmètre</label><select id="ac_ref" class="inp">' + refOptions(role).map(function (x) { return '<option value="' + esc(x[0]) + '">' + esc(x[1]) + '</option>'; }).join('') + '</select>' +
@@ -614,8 +624,8 @@ async function loadAdmin(what) {
 /* ============ Espace Commercial BBL ============ */
 function vCommercial() {
   var me = user(S.session.com); if (!me) return brandHdr('Commercial BBL') + '<main><div class="card">Profil commercial introuvable.</div></main>';
-  var body = UI.visit ? cVisit(me) : ({ home: cHome, pdv: cPdvs, stock: cStock, res: cResults }[UI.com] || cHome)(me);
-  var nav = UI.visit ? '' : '<nav class="nav">' + [['home', I.home, 'Accueil'], ['pdv', I.pin, 'PDV'], ['stock', I.box, 'Stock'], ['res', I.chart, 'Résultats']].map(function (x) { return '<button class="' + (UI.com === x[0] ? 'on' : '') + '" data-a="tab" data-x="com:' + x[0] + '">' + x[1] + x[2] + '</button>'; }).join('') + '</nav>';
+  var body = UI.visit ? cVisit(visitCtx()) : ({ home: cHome, pdv: cPdvs, stock: cStock, vis: function () { return visModule(); }, res: function (m) { return cResults(m) + hoursPanel(null, 'Horaires d’activité — moi et mon réseau'); }, rpt: function () { return reportsPanel(); } }[UI.com] || cHome)(me);
+  var nav = UI.visit ? '' : '<nav class="nav">' + [['home', I.home, 'Accueil'], ['pdv', I.pin, 'PDV'], ['stock', I.box, 'Stock'], ['vis', I.eye, 'Visibilité'], ['res', I.chart, 'Résultats'], ['rpt', I.doc, 'Rapports']].map(function (x) { return '<button class="' + (UI.com === x[0] ? 'on' : '') + '" data-a="tab" data-x="com:' + x[0] + '">' + x[1] + x[2] + '</button>'; }).join('') + '</nav>';
   return brandHdr(esc(me.name) + ' · Commercial BBL', bell(me.id)) + '<main>' + body + '</main>' + nav;
 }
 var myPdvs = function (me) { return S.pdvs.filter(function (p) { return p.com === me.id; }); };
@@ -669,12 +679,17 @@ function newPdvSheet() {
 function keepNp() { var f = UI.np = UI.np || {}; [['name', 'np_name'], ['type', 'np_type'], ['classe', 'np_cls'], ['city', 'np_city'], ['commune', 'np_com'], ['tel', 'np_tel'], ['org', 'np_org']].forEach(function (x) { var e = document.getElementById(x[1]); if (e) f[x[0]] = e.value; }); var a = document.getElementById('np_alc'); if (a) f.alc = a.checked; return f; }
 
 /* ----- Visite terrain ----- */
-function cVisit(me) {
-  var V = UI.visit; var steps = ['PDV', 'Photo + GPS', 'Disponibilité', 'Vente', 'Résultat'];
-  var bar = '<div class="steps">' + steps.map(function (s, i) { return '<i class="' + (i <= V.step ? 'on' : '') + '"></i>'; }).join('') + '</div><div class="row between mb8"><b class="pop">' + steps[V.step] + '</b><button class="xs muted" data-a="vcancel">Annuler la visite</button></div>';
+/* contexte de visite : commercial BBL (vente directe possible) ou acteur de structure (vente depuis le stock de la structure) */
+function visitCtx() { if (ROLE() === 'commercial') { var me = user(S.session.com); return { pdvs: myPdvs(me), direct: 'com:' + me.id, me: me }; }
+  var o = curOrg(); return { pdvs: o ? S.pdvs.filter(function (p) { return p.org === o.id; }) : [], direct: null, me: null }; }
+function cVisit(ctx) {
+  var V = UI.visit; var steps = ['PDV', 'Démarrage', 'Photo + GPS', 'Disponibilité', 'Visibilité', 'Vente', 'Résultat'];
+  var bar = '<div class="steps">' + steps.map(function (s, i) { return '<i class="' + (i <= V.step ? 'on' : '') + '"></i>'; }).join('') + '</div><div class="row between mb8"><b class="pop">' + steps[V.step] + (V.startTs ? ' <span class="xs muted">· démarrée à ' + hhmm(minOfDay(V.startTs)) + '</span>' : '') + '</b><button class="xs muted" data-a="vcancel">' + (V.started ? 'Quitter (visite non terminée)' : 'Annuler la visite') + '</button></div>';
   var p = V.pdv && pdv(V.pdv);
-  if (V.step === 0) return bar + '<input class="inp mb8" id="vq" placeholder="Rechercher…" data-ch="vq" value="' + esc(UI.vq || '') + '"><div class="card list">' + myPdvs(me).filter(function (x) { return !UI.vq || (x.name + x.commune).toLowerCase().indexOf(UI.vq.toLowerCase()) >= 0; }).sort(function (a, b) { return a.name.localeCompare(b.name); }).map(function (x) { return '<div class="it" data-a="vpdv" data-x="' + x.id + '" style="cursor:pointer"><div style="flex:1"><div class="t">' + esc(x.name) + '</div><div class="xs muted">' + esc(x.commune) + '</div></div>›</div>'; }).join('') + '</div>';
-  if (V.step === 1) { var g = V.gps; var dist = g && !g.err && p.lat != null ? Math.round(haversine(p.lat, p.lng, g.lat, g.lng)) : (g && g.dist != null ? g.dist : null);
+  if (V.step === 1) return bar + '<div class="card"><b>' + esc(p.name) + '</b><div class="xs muted">' + esc(p.code + ' · ' + p.commune) + '</div></div><button class="btn gold" style="padding:22px" data-a="vstartgo">' + ic('clock', 20) + ' Démarrer la visite</button><p class="xs muted mt8">La date et l’heure réelles de début sont enregistrées automatiquement (y compris hors connexion), avec votre identifiant et le PDV. Aucun horaire n’est imposé.</p>';
+  if (V.step === 4) return bar + visitVisStep(V) + '<button class="btn mt12" data-a="vnext">Continuer</button>';
+  if (V.step === 0) return bar + '<input class="inp mb8" id="vq" placeholder="Rechercher…" data-ch="vq" value="' + esc(UI.vq || '') + '"><div class="card list">' + ctx.pdvs.filter(function (x) { return !UI.vq || (x.name + x.commune).toLowerCase().indexOf(UI.vq.toLowerCase()) >= 0; }).sort(function (a, b) { return a.name.localeCompare(b.name); }).map(function (x) { return '<div class="it" data-a="vpdv" data-x="' + x.id + '" style="cursor:pointer"><div style="flex:1"><div class="t">' + esc(x.name) + '</div><div class="xs muted">' + esc(x.commune) + '</div></div>›</div>'; }).join('') + '</div>';
+  if (V.step === 2) { var g = V.gps; var dist = g && !g.err && p.lat != null ? Math.round(haversine(p.lat, p.lng, g.lat, g.lng)) : (g && g.dist != null ? g.dist : null);
     return bar + '<div class="card"><b>' + esc(p.name) + '</b><div class="xs muted">' + p.code + (p.lat == null ? ' · position de référence non enregistrée (sera fixée par cette visite si le GPS est précis)' : '') + '</div></div>' +
     '<label class="photo-drop" style="' + (V.photo ? 'padding:8px' : '') + '">' + (V.photo ? '<img src="' + V.photo + '" alt="Photo du PDV" style="width:100%;height:auto;border-radius:12px;border:0">' : '<div>' + ic('cam', 42) + '</div><b>Prendre la photo du point de vente</b><div class="xs muted">Caméra arrière · photo horodatée automatiquement</div>') +
       '<input type="file" accept="image/*" capture="environment" class="hide" data-ch="vphoto"></label>' +
@@ -684,13 +699,13 @@ function cVisit(me) {
       '<button class="btn line sm mt8" style="width:100%" data-a="vgps">Recapturer la position</button>' + (DEMO() ? '<button class="xs muted mt8" data-a="vfar">Simuler une position éloignée (démo)</button>' : '') + '</div>' +
     (DEMO() ? '<button class="xs muted mt8" style="width:100%" data-a="vfakephoto">Utiliser une photo fictive (démonstration uniquement)</button>' : '') +
     '<button class="btn mt12" data-a="vnext" ' + (V.photo && g ? '' : 'disabled') + '>Continuer</button>'; }
-  if (V.step === 2) return bar + '<p class="small muted mb8">Touchez chaque produit : présent → absent → non contrôlé.</p>' +
+  if (V.step === 3) return bar + '<p class="small muted mb8">Touchez chaque produit : présent → absent → non contrôlé.</p>' +
     '<div class="grid2">' + PRODUCTS.map(function (x) { var s = V.avail[x.sku]; return '<button class="opt ' + (s === 'present' ? 'on' : '') + '" style="' + (s === 'absent' ? 'border-color:#B83227;background:#FBE9E7' : '') + '" data-a="vavail" data-x="' + x.sku + '"><span class="ic" style="width:30px;height:30px;font-size:13px">' + (s === 'present' ? '✓' : s === 'absent' ? '✗' : '?') + '</span><span class="small"><b>' + x.short + '</b>' + (x.alc ? '<br><span class="xs muted">18 % alc.</span>' : '') + '</span></button>'; }).join('') + '</div>' +
     '<p class="xs muted mt8">Un produit « absent » crée automatiquement une alerte de rupture confirmée.</p><button class="btn mt12" data-a="vnext">Continuer</button>';
-  if (V.step === 3) { var o = org(p.org) || { type: 'distributeur', name: p.org }; var tot = Object.keys(V.lines).reduce(function (a, k) { return a + V.lines[k] * P(k).pv; }, 0);
-    return bar + '<div class="seg mb8"><button class="' + (V.mode !== 'direct' ? 'on' : '') + '" data-a="vmode" data-x="org">Commande pour ' + esc(o.type.toLowerCase()) + '</button><button class="' + (V.mode === 'direct' ? 'on' : '') + '" data-a="vmode" data-x="direct">Vente directe</button></div>' +
+  if (V.step === 5) { var o = org(p.org) || { type: 'distributeur', name: p.org }; var tot = Object.keys(V.lines).reduce(function (a, k) { return a + V.lines[k] * P(k).pv; }, 0);
+    return bar + (ctx.direct ? '<div class="seg mb8"><button class="' + (V.mode !== 'direct' ? 'on' : '') + '" data-a="vmode" data-x="org">Commande pour ' + esc(o.type.toLowerCase()) + '</button><button class="' + (V.mode === 'direct' ? 'on' : '') + '" data-a="vmode" data-x="direct">Vente directe</button></div>' : '') +
       '<div class="note ' + (V.mode === 'direct' ? '' : 'g') + ' mb8">' + (V.mode === 'direct' ? 'Vente directe BBL → PDV depuis votre stock. La livraison est soumise à la validation du manager BBL.' : 'Commande livrée depuis le stock de <b>' + esc(o.name) + '</b> après validation du mouvement par le manager BBL.') + '</div>' +
-      '<div class="card list">' + PRODUCTS.map(function (x) { var src = V.mode === 'direct' ? 'com:' + me.id : 'org:' + p.org; var av = Math.floor(avail(src, x.sku) / x.upp); var n = V.lines[x.sku] || 0; var blocked = x.alc && !p.alc;
+      '<div class="card list">' + PRODUCTS.map(function (x) { var src = V.mode === 'direct' && ctx.direct ? ctx.direct : 'org:' + p.org; var av = Math.floor(avail(src, x.sku) / x.upp); var n = V.lines[x.sku] || 0; var blocked = x.alc && !p.alc;
         return '<div class="it" style="padding:8px 0"><div style="flex:1"><div class="t">' + x.short + '</div><div class="xs muted">' + fmt(x.pv) + ' / pack · dispo ' + av + ' pk' + (blocked ? ' · <span style="color:#B83227">PDV sans licence alcool</span>' : '') + '</div></div>' +
         '<div class="row" style="gap:6px"><button class="icon-btn" aria-label="Moins" style="background:var(--soft-g);color:var(--green);width:32px;height:32px" data-a="vqty" data-x="' + x.sku + '|-1">−</button><b style="min-width:22px;text-align:center">' + n + '</b><button class="icon-btn" aria-label="Plus" style="background:var(--gold);color:var(--green);width:32px;height:32px" data-a="vqty" data-x="' + x.sku + '|1" ' + (n >= av || blocked ? 'disabled' : '') + '>+</button></div></div>'; }).join('') + '</div>' +
       '<div class="card"><div class="row between"><span>Total</span><b class="pop" style="font-size:20px">' + fmt(tot) + '</b></div>' +
@@ -699,7 +714,7 @@ function cVisit(me) {
   var hasSale = Object.keys(V.lines).some(function (k) { return V.lines[k] > 0; });
   return bar + '<div class="col">' + (hasSale ? ['Vente réalisée', 'Commande prise'] : ['Stock suffisant', 'Rupture — réappro. demandé', 'Refus d’achat', 'PDV fermé']).map(function (r) { return '<button class="opt ' + (V.result === r ? 'on' : '') + '" data-a="vres" data-x="' + r + '">' + r + '</button>'; }).join('') + '</div>' +
     '<label class="f" for="v_com">Commentaire</label><input id="v_com" class="inp" placeholder="Facultatif" value="' + esc(V.comment || '') + '">' +
-    '<button class="btn gold mt16" data-a="vfinish" ' + (V.result ? '' : 'disabled') + '>Terminer la visite</button>' +
+    '<button class="btn gold mt16" data-a="vfinish" ' + (V.result ? '' : 'disabled') + '>' + ic('clock', 18) + ' Terminer la visite</button><p class="xs muted mt8">L’heure réelle de fin est enregistrée au moment où vous touchez ce bouton.</p>' +
     '<p class="xs muted mt8">' + (MODE === 'server' ? 'Sans réseau, la visite est gardée sur le téléphone et envoyée automatiquement au retour de la connexion.' : 'Mode local : la visite est enregistrée sur cet appareil uniquement.') + '</p>';
 }
 function cStock(me) {
@@ -727,9 +742,11 @@ function vOrg() {
   var loc = 'org:' + o.id; var hasNet = S.orgs.some(function (d) { return d.partner === o.id; });
   var sw = '';
   if (MODE === 'local') { var opts = S.orgs.filter(function (x) { return x.type === o.type; }); sw = '<div class="seg mb8" style="font-size:12px">' + opts.map(function (x) { return '<button class="' + (x.id === o.id ? 'on' : '') + '" data-a="actorsw" data-x="' + x.id + '">' + esc(shortName(x.id).split(' ').slice(0, 2).join(' ')) + '<br><span style="font-size:10px;opacity:.75">' + (x.type === 'Partenaire' ? (S.orgs.some(function (d) { return d.partner === x.id; }) ? 'avec distributeurs' : 'sans distributeur') : x.partner ? 'sous partenaire' : 'direct BBL') + '</span></button>'; }).join('') + '</div>'; }
-  var tabs = [['home', I.home, 'Accueil'], ['stock', I.box, 'Stock'], ['sell', I.pin, 'Ventes'], ['vers', I.wallet, 'Versements'], ['comm', I.chart, 'Commissions'], ['team', I.users, hasNet ? 'Réseau' : 'Équipe']];
+  var tabs = [['home', I.home, 'Accueil'], ['stock', I.box, 'Stock'], ['sell', I.pin, 'Ventes'], ['vis', I.eye, 'Visibilité'], ['vers', I.wallet, 'Versements'], ['comm', I.chart, 'Commissions'], ['team', I.users, hasNet ? 'Réseau' : 'Équipe']];
   if (UI.org === 'net') UI.org = 'team';
-  var body = ({ home: oHome, stock: oStock, sell: oSell, vers: oVers, comm: oComm, team: oTeam }[UI.org] || oHome)(o, loc);
+  var body = UI.visit ? cVisit(visitCtx()) : ({ home: function (a, b) { return '<button class="btn gold mb8" data-a="startvisit">' + ic('cam', 18) + ' Démarrer une visite</button>' + oHome(a, b); }, stock: oStock, sell: oSell, vis: function () { return visModule(); }, vers: oVers, comm: oComm,
+    team: function (a, b) { return oTeam(a, b) + hoursPanel(null, 'Horaires d’activité — ma structure et mes commerciaux') + '<div class="sec-t">Rapports reçus</div>' + reportsPanel(); } }[UI.org] || oHome)(o, loc);
+  if (UI.visit) return brandHdr(esc(shortName(o.id)) + ' · visite terrain', bell(loc)) + '<main>' + body + '</main>';
   var nav = '<nav class="nav">' + tabs.map(function (x) { return '<button class="' + (UI.org === x[0] ? 'on' : '') + '" data-a="tab" data-x="org:' + x[0] + '">' + x[1] + x[2] + '</button>'; }).join('') + '</nav>';
   return brandHdr(esc(shortName(o.id)) + ' · ' + o.type + (o.partner ? ' rattaché à ' + esc(shortName(o.partner)) : ''), bell(loc)) + '<main>' + sw + body + '</main>' + nav;
 }
@@ -825,8 +842,9 @@ function vCdi() {
   var u = user(S.session.cdi), o = curOrg(); if (!u || !o) return brandHdr('Commercial interne') + '<main><div class="card">Profil introuvable.</div></main>';
   var loc = 'org:' + o.id;
   var sw = MODE === 'local' ? '<div class="seg mb8" style="font-size:12px">' + S.users.filter(function (x) { return x.role === 'CDI'; }).map(function (x) { return '<button class="' + (x.id === u.id ? 'on' : '') + '" data-a="cdisw" data-x="' + x.id + '">' + esc(x.name.split(' ')[0]) + '<br><span style="font-size:10px;opacity:.75">' + esc(shortName(x.org).split(' ')[0]) + '</span></button>'; }).join('') + '</div>' : '';
-  var body = UI.cdi === 'stock' ? oStock(o, loc) : UI.cdi === 'res' ? cdiRes(u, o) : oSell(o, loc);
-  var nav = '<nav class="nav">' + [['sell', I.pin, 'Ventes'], ['stock', I.box, 'Stock'], ['res', I.chart, 'Résultats']].map(function (x) { return '<button class="' + (UI.cdi === x[0] ? 'on' : '') + '" data-a="tab" data-x="cdi:' + x[0] + '">' + x[1] + x[2] + '</button>'; }).join('') + '</nav>';
+  if (UI.visit) return brandHdr(esc(u.name) + ' · visite terrain', bell(u.id)) + '<main>' + cVisit(visitCtx()) + '</main>';
+  var body = UI.cdi === 'stock' ? oStock(o, loc) : UI.cdi === 'res' ? cdiRes(u, o) + hoursPanel(null, 'Mes horaires d’activité') : UI.cdi === 'visit' ? '<button class="btn gold mb8" data-a="startvisit">' + ic('cam', 18) + ' Démarrer une visite</button>' + visModule() : oSell(o, loc);
+  var nav = '<nav class="nav">' + [['sell', I.pin, 'Ventes'], ['visit', I.eye, 'Visites'], ['stock', I.box, 'Stock'], ['res', I.chart, 'Résultats']].map(function (x) { return '<button class="' + (UI.cdi === x[0] ? 'on' : '') + '" data-a="tab" data-x="cdi:' + x[0] + '">' + x[1] + x[2] + '</button>'; }).join('') + '</nav>';
   return brandHdr(esc(u.name) + ' · Commercial interne · ' + esc(shortName(o.id)), bell(u.id)) + '<main>' + sw + body + '</main>' + nav;
 }
 function cdiRes(u, o) {
@@ -882,6 +900,7 @@ function orgOrders(o) {
 function renderLogin(msg) {
   closeSheet(); $('#topbar').innerHTML = ''; $('#topbar').classList.add('hide');
   $('#view').innerHTML = '<div class="hero" style="min-height:100vh"><div class="row" style="position:relative;z-index:1;gap:12px"><img src="' + LOGO + '" alt="BBL Energy" style="height:56px;width:auto"><div class="logo">BBL <b>ENERGY</b></div></div><h1 style="margin-top:22px">Application<br><b>commerciale</b></h1><p>Connectez-vous avec l’identifiant fourni par BBL Energy.</p>' +
+    (SV.env === 'recette' ? '<div class="note" style="background:#B83227;color:#fff;border-color:#B83227;position:relative;z-index:1"><b>ENVIRONNEMENT DE RECETTE</b> — données de test, ce n’est pas la production.</div>' : '') +
     '<form class="card" id="loginf" style="color:var(--ink)" autocomplete="on"><label class="f" for="lg_u">Identifiant</label><input id="lg_u" class="inp" autocomplete="username" autocapitalize="none" required>' +
     '<label class="f" for="lg_p">Mot de passe</label><input id="lg_p" type="password" class="inp" autocomplete="current-password" required>' +
     (msg ? '<div class="note mt12" style="background:#FBE9E7;border-color:#B83227">' + esc(msg) + '</div>' : '') + '<button class="btn gold mt16" type="submit">Se connecter</button></form>' +
@@ -903,11 +922,11 @@ var pwSheet = function (forced) { return '<h3>' + (forced ? 'Choisissez votre mo
   '<button class="btn gold mt12" data-a="pwgo">Enregistrer</button>'; };
 
 /* ============ Rendu ============ */
-var ROLES = [['manager', 'Manager'], ['commercial', 'Commercial'], ['distributeur', 'Distrib.'], ['partenaire', 'Partenaire'], ['cdi', 'Com. interne'], ['pdv', 'PDV']];
+var ROLES = [['manager', 'DCM'], ['dg', 'DG'], ['daf', 'DAF'], ['rcom', 'Communication'], ['gsenior', 'Gest. Senior'], ['gest', 'Gestionnaire'], ['commercial', 'Commercial'], ['distributeur', 'Distrib.'], ['partenaire', 'Partenaire'], ['cdi', 'Com. externe'], ['pdv', 'PDV']];
 function renderTop() {
   var el = $('#topbar'); if (!el || !S) return;
   if (MODE === 'server') { if (!ME) return;
-    el.innerHTML = '<span class="tag" style="background:' + (SV.online ? 'var(--gold)' : '#B83227;color:#fff') + '">' + (SV.online ? '● EN LIGNE' : '○ HORS LIGNE') + '</span><div class="roles"><span style="color:#cfd8d2;font-size:12.5px;white-space:nowrap;padding:6px 4px">' + esc(ME.name) + ' · ' + (ROLE_LBL[ME.role] || '') + (SV.outbox.length ? ' · ' + SV.outbox.length + ' en attente' : '') + (S.demo ? ' · DONNÉES DE DÉMO' : '') + '</span></div>' +
+    el.innerHTML = (SV.env === 'recette' ? '<span class="tag" style="background:#B83227;color:#fff" title="Environnement de recette : données de test, pas la production">RECETTE</span>' : '') + '<span class="tag" style="background:' + (SV.online ? 'var(--gold)' : '#B83227;color:#fff') + '">' + (SV.online ? '● EN LIGNE' : '○ HORS LIGNE') + '</span><div class="roles"><span style="color:#cfd8d2;font-size:12.5px;white-space:nowrap;padding:6px 4px">' + esc(ME.name) + ' · ' + (ROLE_LBL[ME.role] || '') + (SV.outbox.length ? ' · ' + SV.outbox.length + ' en attente' : '') + (S.demo ? ' · DONNÉES DE DÉMO' : '') + '</span></div>' +
       '<button class="rst" data-a="sync" title="Synchroniser" aria-label="Synchroniser">⟳</button><button class="rst" data-a="account" title="Mon compte" aria-label="Mon compte">⚙</button>'; return; }
   el.innerHTML = '<span class="tag" title="Mode local : données sur cet appareil uniquement">DÉMO LOCALE</span><div class="roles" id="roles">' + ROLES.map(function (x) { return '<button class="' + (S.role === x[0] ? 'on' : '') + '" data-a="role" data-x="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div><button class="rst" data-a="localmenu" title="Sauvegarde et réinitialisation" aria-label="Menu">⋯</button>' +
     (!STORAGE_OK ? '<div style="position:absolute;left:0;right:0;top:100%;background:#B83227;color:#fff;font-size:12px;padding:6px 10px">Sauvegarde automatique impossible (mémoire du navigateur pleine) : exportez vos données (menu ⋯).</div>' : '');
@@ -916,7 +935,7 @@ function render() {
   if (MODE === 'server' && !ME) return;
   renderTop();
   var r = ROLE();
-  var html = r === 'manager' ? vManager() : r === 'pdv' ? vPdv() : r === 'commercial' ? vCommercial() : r === 'cdi' ? vCdi() : vOrg();
+  var html = r === 'manager' ? vManager() : (r === 'dg' || r === 'daf' || r === 'rcom') ? vNational() : (r === 'gsenior' || r === 'gest') ? vGest() : r === 'pdv' ? vPdv() : r === 'commercial' ? vCommercial() : r === 'cdi' ? vCdi() : vOrg();
   if (html !== render.last) { $('#view').innerHTML = html; render.last = html; }
   renderSheet();
 }
@@ -1026,10 +1045,11 @@ var A = {
   neworggo: function () { return run('orgCreate', { name: val('no_n'), type: val('no_t'), city: val('no_c'), com: val('no_m'), credit: val('no_cr'), adj: val('no_a'), volume: val('no_v'), ca: val('no_ca'), phone: val('no_tel') }); },
   alok: function (x) { return run('alertResolve', { id: x }, { close: false }); },
   /* commercial */
-  startvisit: function (x) { UI.vq = ''; UI.visit = { step: x ? 1 : 0, pdv: x || null, avail: {}, lines: {}, mode: 'org' }; if (x) captureVisitGPS(); window.scrollTo(0, 0); },
-  vpdv: function (x) { UI.visit.pdv = x; UI.visit.step = 1; captureVisitGPS(); },
+  startvisit: function (x) { UI.vq = ''; UI.visit = { step: x ? 1 : 0, pdv: x || null, avail: {}, lines: {}, mode: 'org', vis: { has: null, state: null, deployed: null, items: {}, needs: [] } }; window.scrollTo(0, 0); },
+  vpdv: function (x) { UI.visit.pdv = x; UI.visit.step = 1; },
   vgps: function () { UI.visit.gps = null; captureVisitGPS(); },
-  vcancel: function () { UI.visit = null; }, vnext: function () { if (UI.visit.step === 3) UI.visit.pay = val('v_pay') || UI.visit.pay; UI.visit.step++; window.scrollTo(0, 0); },
+  vcancel: function () { if (UI.visit && UI.visit.started) toast('Visite quittée sans fin : elle apparaîtra comme « visite non terminée » (fin manquante).'); UI.visit = null; },
+  vnext: function () { var V = UI.visit; if (V.step === 4) { keepNeeds(); var er = visitVisCheck(V); if (er) return toast(er); } if (V.step === 5) V.pay = val('v_pay') || V.pay; V.step++; window.scrollTo(0, 0); },
   vfar: function () { var p = pdv(UI.visit.pdv); UI.visit.gps = p.lat != null ? { lat: p.lat + 0.004, lng: p.lng, acc: ri(15, 40), demo: true } : { acc: ri(15, 40), dist: ri(300, 600), demo: true }; },
   vfakephoto: function () { UI.visit.photo = fakePhoto(pdv(UI.visit.pdv).name); UI.visit.photoHash = 'demo' + Math.random().toString(36).slice(2); if (!UI.visit.gps || UI.visit.gps.err) UI.visit.gps = { acc: ri(4, 22), dist: ri(3, 45), demo: true }; },
   vavail: function (x) { var v = UI.visit.avail; v[x] = !v[x] ? 'present' : v[x] === 'present' ? 'absent' : undefined; if (!v[x]) delete v[x]; },
@@ -1037,7 +1057,12 @@ var A = {
   vqty: function (x) { var p = x.split('|'); var L = UI.visit.lines; L[p[0]] = Math.max(0, (L[p[0]] || 0) + +p[1]); UI.visit.pay = val('v_pay') || UI.visit.pay; },
   vres: function (x) { UI.visit.comment = val('v_com'); UI.visit.result = x; },
   vfinish: async function () { var V = UI.visit; var lines = Object.keys(V.lines).filter(function (k) { return V.lines[k] > 0; }).map(function (k) { return { sku: k, packs: V.lines[k] }; });
-    var r = await run('visitFinish', { pdv: V.pdv, gps: V.gps, photo: true, photoHash: V.photoHash, photoData: photoPayload(V.photo), avail: V.avail, lines: lines, mode: V.mode, pay: V.pay || 'Espèces', result: V.result, comment: val('v_com'), ts: V.startTs || Date.now() });
+    var er = visitVisCheck(V); if (er) { V.step = 4; return toast(er); }
+    var vv = V.vis; var items = Object.keys(vv.items).filter(function (k) { return vv.items[k] > 0; }).map(function (k) { return { ref: k, qty: vv.items[k] }; });
+    var r = await run('visitFinish', { vid: V.vid, pdv: V.pdv, gps: V.gps, photo: true, photoHash: V.photoHash, photoData: photoPayload(V.photo), avail: V.avail, lines: lines, mode: V.mode, pay: V.pay || 'Espèces', result: V.result, comment: val('v_com'),
+      ts: V.startTs, startTs: V.startTs, endTs: Date.now(), opId: 'OP-' + V.vid + '-F',
+      vis: { has: vv.has, state: vv.has === 'oui' ? vv.state : null, deployed: vv.deployed, items: vv.deployed === 'oui' ? items : [], needs: vv.needs },
+      depPhoto: vv.deployed === 'oui' && !!V.depPhoto, depPhotoHash: V.depHash, depPhotoData: vv.deployed === 'oui' ? photoPayload(V.depPhoto) : undefined });
     if (r) UI.visit = null; },
   newpdv: function () { UI.np = null; sheet(newPdvSheet); },
   npgps: async function () { var f = keepNp(); toast('Capture de la position…'); f.gps = await getGPS(); if (f.gps.err) toast(f.gps.err); sheet(newPdvSheet); },
@@ -1065,7 +1090,7 @@ var A = {
   pwform: function () { sheet(pwSheet(false)); },
   pwgo: async function () { var n = $('#pw_n').value, c = $('#pw_c').value; if (n.length < 10) return toast('10 caractères minimum'); if (n !== c) return toast('La confirmation ne correspond pas');
     try { await api('password', { old: $('#pw_o').value, password: n }); ME.mustChange = false; closeSheet(); toast('Mot de passe modifié'); } catch (e) { toast(e.message); } },
-  logout: async function () { try { await api('logout', {}); } catch (e) { } ME = null; S = null; closeSheet(); renderLogin(); },
+  logout: async function () { try { await api('logout', {}); } catch (e) { } try { if (ME) { localStorage.removeItem('bbl_cache_' + ME.login); localStorage.removeItem('bbl_last_me'); } } catch (e) { } ME = null; S = null; closeSheet(); renderLogin(); },
   accnew: async function () { try { var r = await api('admin/users', { action: 'create', login: val('ac_l'), display: val('ac_d'), role: val('ac_r'), ref: val('ac_ref') }); UI.acc = r.users; UI.accL = UI.accD = ''; if (r.state) applyServer(r);
       sheet('<h3>Compte créé</h3><p class="small">Transmettez ces informations à <b>' + esc(r.created.display) + '</b> par un canal sûr. Le mot de passe ne sera plus affiché.</p><div class="pass mt12"><div class="n">IDENTIFIANT</div><div class="p">' + esc(r.created.login) + '</div><div class="n mt8">MOT DE PASSE PROVISOIRE</div><div class="p" style="letter-spacing:.06em">' + esc(r.password) + '</div></div>'); }
     catch (e) { toast(e.message); } },
@@ -1075,7 +1100,7 @@ var A = {
   snaprestore: function (x) { sheet('<h3>Restaurer la version ' + esc(x) + ' ?</h3><p class="small muted">Les données reviennent à cet état pour tous les utilisateurs. L’état actuel est conservé comme point de restauration.</p><div class="grid2 mt16"><button class="btn line" data-a="closesheet">Annuler</button><button class="btn red" data-a="snapgo" data-x="' + esc(x) + '">Restaurer</button></div>'); },
   snapgo: async function (x) { try { var r = await api('admin/restore', { version: +x }); applyServer(r); UI.bak = null; closeSheet(); toast('Données restaurées (nouvelle version ' + r.v + ')'); } catch (e) { toast(e.message); } }
 };
-function captureVisitGPS() { var V = UI.visit; V.startTs = V.startTs || Date.now(); getGPS().then(function (g) { if (UI.visit === V) { V.gps = g; render(); } }); }
+function captureVisitGPS() { var V = UI.visit; getGPS().then(function (g) { if (UI.visit === V) { V.gps = g; render(); } }); }
 
 document.addEventListener('click', async function (e) {
   var el = e.target.closest('[data-a]'); if (!el || el.disabled) return;
@@ -1091,6 +1116,12 @@ document.addEventListener('change', function (e) {
   var el = e.target, k = el.dataset && el.dataset.ch; if (!k) return;
   if (k === 'sellpdv') UI.sell = { pdv: el.value || null, lines: {}, price: {} };
   if (k === 'sprice') { var v = num(el.id); if (v > 0) UI.sell.price[el.dataset.x] = v; }
+  if (k === 'vdepphoto' && el.files[0]) { readPhoto(el.files[0], 'Support installé · ' + pdv(UI.visit.pdv).name, function (d, h) { UI.visit.depPhoto = d; UI.visit.depHash = h; render(); }); return; }
+  if (k === 'vmf') { UI.vmf = UI.vmf || {}; UI.vmf[el.dataset.x] = el.value; }
+  if (k === 'gf') { UI.gf = UI.gf || {}; UI.gf[el.dataset.x] = el.value; }
+  if (k === 'accedrole') { UI.accEdit.role = el.value; renderSheet(); return; }
+  if (k === 'hf') UI.hf = el.value; if (k === 'hdate') { UI.hfrom = val('h_from'); UI.hto = val('h_to'); }
+  if (k === 'rptf') { UI.rptf = UI.rptf || {}; UI.rptf[el.dataset.x] = el.value; }
   if (k === 'vphoto' && el.files[0]) { readPhoto(el.files[0], pdv(UI.visit.pdv).name, function (d, h) { UI.visit.photo = d; UI.visit.photoHash = h; render(); }); return; }
   if (k === 'dfphoto' && el.files[0]) { keepDf(); readPhoto(el.files[0], 'Défectueux · ' + locName(UI.defLoc), function (d, h) { UI.dfp.photo = d; UI.dfp.hash = h; sheet(defDeclareSheet); }); return; }
   if (k === 'mvsel') { UI.sel = UI.sel || {}; UI.sel[el.dataset.x] = el.checked; }
@@ -1108,7 +1139,7 @@ document.addEventListener('input', function (e) { var k = e.target.dataset && e.
 /* ============ Démarrage ============ */
 (async function boot() {
   var offlineBoot = false;
-  if (/^https?:/.test(location.protocol)) { try { var r = await fetch('api/health', { cache: 'no-store' }); if (r.ok && (await r.json()).app === 'bbl') MODE = 'server'; }
+  if (/^https?:/.test(location.protocol)) { try { var r = await fetch('api/health', { cache: 'no-store' }); var hj = r.ok ? await r.json() : {}; if (hj.app === 'bbl') { MODE = 'server'; SV.env = hj.env; if (hj.env === 'recette') document.title = 'RECETTE — ' + document.title; } }
     catch (e) { try { var lm = JSON.parse(localStorage.getItem('bbl_last_me') || 'null'); if (lm && localStorage.getItem('bbl_cache_' + lm.login)) { MODE = 'server'; offlineBoot = lm; } } catch (x) { } } }
   if (MODE === 'server' && 'serviceWorker' in navigator && window.isSecureContext) { try { navigator.serviceWorker.register('sw.js'); } catch (e) { } }
   if (offlineBoot) { // ouverture sans réseau : dernière copie des données de CET utilisateur, opérations terrain mises en file d'attente

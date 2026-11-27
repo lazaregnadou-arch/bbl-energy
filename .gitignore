@@ -1,13 +1,20 @@
+# Données et sauvegardes : ne JAMAIS publier (base, photos, comptes, identifiants initiaux)
 data/
-node_modules/
+*.db
+*.db-wal
+*.db-shm
+*.json.gz
+IDENTIFIANTS_INITIAUX.txt
 *.bak
 
 # Fichier généré par build.js
 dist/
+node_modules/
 
 # Secrets et configuration locale
 .env
 .env.*
+.claude/
 
 # Journaux
 *.log

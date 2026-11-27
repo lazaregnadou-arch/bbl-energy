@@ -464,7 +464,8 @@ function computeAlerts() {
 }
 
 /* ============ État initial, migration ============ */
-function blankState(demo) {
+function blankState(demo) { return upgrade71(blankState70(demo)); }
+function blankState70(demo) {
   return { v: ENGINE_VERSION, demo: !!demo, created: now(), role: 'manager', session: { com: null, org: null, partner: null, pdv: null, cdi: null },
     params: { lowPacks: 10, stagnationConquete: 5, funding: 'BBL', retardDays: 10, versementValidation: true, wowDrop: 20, momDrop: 10, gpsMaxDist: 100 },
     products: clone(DEFAULT_PRODUCTS),
@@ -475,7 +476,10 @@ function blankState(demo) {
 }
 function migrate(st) {
   if (!st || typeof st !== 'object') return null;
-  if (st.v === ENGINE_VERSION) return st;
+  if (st.v === ENGINE_VERSION) return upgrade71(st);
+  var r = migrate6(st); return r ? upgrade71(r) : r;
+}
+function migrate6(st) {
   if (st.v !== 6) return null;
   var b = blankState(true);
   Object.keys(b).forEach(function (k) { if (st[k] === undefined) st[k] = b[k]; });
@@ -502,7 +506,11 @@ function seed() {
     St.users = [{ id: 'mgr1', name: 'Manager national', role: 'MGR', org: 'dir' },
       { id: 'com1', name: 'Koffi N’Guessan', role: 'COM', org: 'dir', city: 'Abidjan' }, { id: 'com2', name: 'Awa Traoré', role: 'COM', org: 'dir', city: 'Bouaké' },
       { id: 'ci1', name: 'Serge Kouadio', role: 'CDI', org: 'd1', target: 0 }, { id: 'ci2', name: 'Fatou Sangaré', role: 'CDI', org: 'd1', target: 0 },
-      { id: 'ci3', name: 'Didier Konan', role: 'CDI', org: 'p1', target: 0 }, { id: 'ci4', name: 'Rokia Cissé', role: 'CDI', org: 'd2', target: 0 }];
+      { id: 'ci3', name: 'Didier Konan', role: 'CDI', org: 'p1', target: 0 }, { id: 'ci4', name: 'Rokia Cissé', role: 'CDI', org: 'd2', target: 0 },
+      { id: 'dg1', name: 'Directeur Général', role: 'DG', org: 'dir' }, { id: 'daf1', name: 'Directeur Administratif et Financier', role: 'DAF', org: 'dir' }, { id: 'rcom1', name: 'Responsable Communication', role: 'RCOM', org: 'dir' },
+      { id: 'gs1', name: 'Gestionnaire Senior', role: 'GSEN', org: 'dir', pf: null, status: 'actif' }, { id: 'g1', name: 'Gestionnaire Abidjan', role: 'GEST', org: 'dir', pf: 'PF1', status: 'actif' }, { id: 'g2', name: 'Gestionnaire Intérieur', role: 'GEST', org: 'dir', pf: 'PF2', status: 'actif' }];
+    St.portfolios = [{ id: 'PF1', name: 'Abidjan', created: t }, { id: 'PF2', name: 'Intérieur et Sud', created: t }];
+    St.orgs.forEach(function (o) { if (o.type !== 'BBL') o.pf = o.city === 'Abidjan' ? 'PF1' : 'PF2'; });
     var adj = { p1: 0, d1: 200, d3: 300, p2: 100, d2: 200 }, indirect = { d1: 100, d3: 200 };
     St.orgs.filter(function (o) { return o.type !== 'BBL'; }).forEach(function (o) { St.contracts.push({ id: 'CTR-' + o.id.toUpperCase() + '-01', org: o.id, start: o.since, end: t + (o.id === 'p2' ? 20 : 200) * DAY,
       prices: Object.fromEntries(PRODUCTS.map(function (p) { return [p.sku, p.cess + adj[o.id]]; })), credit: o.type === 'Partenaire' ? 12e6 : 8e6, delay: 7, period: o.id === 'd2' || o.id === 'p2' ? 'mensuelle' : 'hebdomadaire',
@@ -540,20 +548,42 @@ function seed() {
     ['com1', 'com2'].forEach(function (c) { var list = St.pdvs.filter(function (p) { return p.com === c; }); var core = list.slice(0, c === 'com2' ? 14 : 30);
       for (var d = 45; d >= 1; d--) for (var k = 0; k < (c === 'com1' ? ri(5, 9) : ri(7, 11)); k++) {
         var p = c === 'com2' ? pick(core) : pick(Math.random() < .7 ? core : list); if (p.created > t - d * DAY) continue;
-        var ts = t - d * DAY + rnd(8, 18) * HOUR; var sold = Math.random() < (c === 'com1' ? .55 : .38);
-        St.visits.push({ id: ref('VIS'), pdv: p.id, by: c, ts: ts, gps: { acc: ri(4, 40), dist: ri(3, 70), demo: true }, photo: true, result: sold ? 'Vente réalisée' : pick(['Stock suffisant', 'Refus d’achat', 'PDV fermé']), status: 'valide', avail: {} });
+        var b0 = t - d * DAY; var ts = b0 - b0 % DAY + rnd(7.5, 17.5) * HOUR; var sold = Math.random() < (c === 'com1' ? .55 : .38);
+        St.visits.push({ id: ref('VIS'), pdv: p.id, by: c, ts: ts, startTs: ts, endTs: ts + ri(8, 25) * 60000, gps: { acc: ri(4, 40), dist: ri(3, 70), demo: true }, photo: true, result: sold ? 'Vente réalisée' : pick(['Stock suffisant', 'Refus d’achat', 'PDV fermé']), status: 'valide', avail: {} });
         p.lastVisit = Math.max(p.lastVisit || 0, ts);
       } });
     St.pdvs.filter(function (p) { return t - p.created < 30 * DAY; }).forEach(function (p) { if (Math.random() < .7 && !p.firstSale) { var pr = pick(PRODUCTS.filter(function (x) { return !x.alc || p.alc; })); addSale({ ts: p.created + DAY, seller: 'org:' + p.org, buyer: p.id, lines: [{ sku: pr.sku, units: PK * 2 }], by: p.com, deliv: 'livrée' }); } });
     St.alerts.push({ id: ref('ALT'), ts: t - 3 * HOUR, prio: 'P1', kind: 'Rupture critique', target: 'org:d1', sku: 'BBL-MGT-250', status: 'ouverte', note: 'Stock à 0 constaté à l’inventaire' });
     St.targets = { com1: { visites: 220, uniques: 70, nouveaux: 8, ca: 12000000 }, com2: { visites: 220, uniques: 60, nouveaux: 8, ca: 10000000 },
       p1: { volume: 600, ca: 5e6 }, d1: { volume: 700, ca: 6e6 }, d3: { volume: 400, ca: 3.5e6 }, p2: { volume: 450, ca: 4e6 }, d2: { volume: 600, ca: 5e6 } };
-    seedV5(t);
+    seedV5(t); seedVis(t);
     // grand livre : point de départ
     St.ledger = []; Object.keys(St.stock).forEach(function (loc) { Object.keys(St.stock[loc]).forEach(function (sku) { St.ledger.push({ ts: t - 71 * DAY, loc: loc, sku: sku, d: St.stock[loc][sku], b: 'stock', ref: 'INIT', why: 'Stock de départ (démo)', by: 'Système' }); }); });
     St.notifs = []; St.audit = [{ ts: t, who: 'Système', role: 'système', what: 'Jeu de données de démonstration généré (données fictives)' }];
     return St;
   } finally { SEEDING = false; S = prev; PRODUCTS = prevP; }
+}
+/* démonstration du module visibilité (données fictives, mode démo uniquement) — passe par les commandes réelles */
+function seedVis(t) {
+  var M = { role: 'manager', ref: 'mgr1' }, R = { role: 'rcom', ref: 'rcom1' }, C1 = { role: 'commercial', ref: 'com1' }, D1 = { role: 'distributeur', ref: 'd1' };
+  [['Affiche BBL Energy 60×80', 'Affiche', 'BBL Energy'], ['Kakémono Turbo', 'Kakémono', 'Turbo'], ['Présentoir comptoir BBL Jus', 'Présentoir', 'BBL Jus'], ['Parasol Maga Tapé', 'Parasol', 'Maga Tapé'], ['Autocollant vitrine multimarque', 'Autocollant', 'Multimarque']]
+    .forEach(function (x) { runCommand('visCatalogSave', { name: x[0], type: x[1], gamme: x[2], unit: 'pièce' }, M); });
+  [['SUP-0001', 400], ['SUP-0002', 60], ['SUP-0003', 80], ['SUP-0004', 30], ['SUP-0005', 500]].forEach(function (x) { runCommand('visEntry', { ref: x[0], qty: x[1], docRef: 'BL-DEMO-' + x[0] }, R); });
+  var dot = function (actor, to, r, q, approve) { var id = runCommand('visDotCreate', { to: to, ref: r, qty: q }, actor).id; if (approve) runCommand('visDotDecide', { id: id, decision: 'approve' }, approve); return id; };
+  dot(R, 'com:com1', 'SUP-0001', 60, C1); dot(R, 'com:com1', 'SUP-0002', 10, C1); dot(R, 'org:d1', 'SUP-0001', 40, D1); dot(R, 'org:p1', 'SUP-0005', 80, { role: 'partenaire', ref: 'p1' });
+  dot(C1, 'org:d1', 'SUP-0002', 4, D1); dot(D1, 'cdi:ci1', 'SUP-0001', 10, { role: 'cdi', ref: 'ci1' });
+  var late = dot(R, 'org:d2', 'SUP-0003', 12, null); S.vis.dotations.find(function (d) { return d.id === late; }).ts = t - 9 * DAY;
+  dot(R, 'com:com2', 'SUP-0004', 6, null);
+  // constats et déploiements sur les PDV visités
+  var byPdv = {}; S.visits.forEach(function (v) { if (!byPdv[v.pdv] || v.ts > byPdv[v.pdv].ts) byPdv[v.pdv] = v; });
+  Object.keys(byPdv).forEach(function (pid, i) { var v = byPdv[pid]; if (i % 5 === 4) return; var has = Math.random() < .62 ? 'oui' : 'non';
+    S.vis.obs.push({ id: ref('OBS'), visit: v.id, pdv: pid, by: v.by, ts: v.ts, has: has, state: has === 'oui' ? pick(['bon', 'bon', 'moyen', 'dégradé']) : NA, gps: v.gps, photoId: null, status: 'valide' });
+    v.vis = { has: has, state: has === 'oui' ? 'bon' : NA, deployed: 'non', dep: [] };
+    if (has === 'non' && i % 3 === 0) { var p = pdv(pid); S.vis.needs.push({ id: ref('BES'), pdv: pid, zone: p.city, commune: p.commune, type: pick(['Affiche', 'Kakémono', 'Présentoir']), gamme: pick(['BBL Energy', 'Turbo', 'BBL Jus']), qtyNeed: ri(1, 3), qtyReplace: 0, by: v.by, resp: p.com, status: 'ouvert', ts: v.ts, upd: v.ts, hist: [{ ts: v.ts, by: 'Démo', what: 'Besoin créé en visite' }] }); } });
+  var com1Pdvs = S.pdvs.filter(function (p) { return p.com === 'com1' && byPdv[p.id]; }).slice(0, 6);
+  com1Pdvs.forEach(function (p) { var v = byPdv[p.id]; var q = ri(1, 3); vsAdd('com:com1', 'SUP-0001', 'avail', -q, 'Déploiement démo', 'DEMO'); vsAdd('com:com1', 'SUP-0001', 'dep', q, 'Déploiement démo', 'DEMO');
+    var dp = { id: ref('DEP'), visit: v.id, pdv: p.id, loc: 'com:com1', ref: 'SUP-0001', gamme: 'BBL Energy', type: 'Affiche', qty: q, photoId: null, ts: v.ts, by: 'com1', gps: v.gps, status: 'validé', dot: S.vis.dotations[0].id };
+    S.vis.deployments.push(dp); S.vis.obs.push({ id: ref('OBS'), visit: v.id, pdv: p.id, by: 'com1', ts: v.ts + 1, has: 'oui', state: 'bon', gps: v.gps, photoId: null, depPhotoId: null, status: 'valide' }); });
 }
 function seedV5(t) {
   var St = S;
@@ -598,7 +628,8 @@ function seedV5(t) {
 /* acteur : { role: manager | commercial | distributeur | partenaire | pdv | cdi, ref: identifiant métier, name } */
 function actorLoc(a) { if (!a) return null; if (a.role === 'manager') return 'dir'; if (a.role === 'commercial') return 'com:' + a.ref; if (a.role === 'distributeur' || a.role === 'partenaire') return 'org:' + a.ref;
   if (a.role === 'cdi') { var u = user(a.ref); return u ? 'org:' + u.org : null; } if (a.role === 'pdv') return a.ref; return null; }
-function actorName(a) { if (!a) return 'Système'; if (a.role === 'manager') return a.name || MGR_NAME; if (a.role === 'commercial' || a.role === 'cdi') return uname(a.ref) + (a.role === 'cdi' ? ' (commercial interne)' : '');
+var NATIONAL_NAMES = { dg: 'Directeur Général', daf: 'DAF', rcom: 'Responsable Communication', gsenior: 'Gestionnaire Senior', gest: 'Gestionnaire', system: 'Système (planificateur)' };
+function actorName(a) { if (!a) return 'Système'; if (a.role === 'manager') return a.name || MGR_NAME; if (NATIONAL_NAMES[a.role]) return (user(a.ref) || {}).name || NATIONAL_NAMES[a.role]; if (a.role === 'commercial' || a.role === 'cdi') return uname(a.ref) + (a.role === 'cdi' ? ' (commercial interne)' : '');
   if (a.role === 'pdv') return ((pdv(a.ref) || {}).name || a.ref) + ' (PDV)'; return (org(a.ref) || {}).name || a.ref; }
 function needRole(a, roles) { must(a && roles.indexOf(a.role) >= 0, 'Action non autorisée pour votre profil.'); }
 var isMgr = function (a) { return a && a.role === 'manager'; };
@@ -740,31 +771,40 @@ var CMD = {
     var x = { id: 'pdv' + n + 'n', code: 'PDV-CI-' + city.slice(0, 3).toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '') + '-' + String(n).padStart(5, '0'), name: name, type: PDV_TYPES.indexOf(p.type) >= 0 ? p.type : 'Boutique', city: city, commune: str(p.commune, 60), org: o.id, com: a.ref,
       x: xy[0], y: xy[1], lat: lat, lng: lng, gpsAcc: p.acc != null ? intOf(p.acc) : null, classe: ['A', 'B', 'C'].indexOf(p.classe) >= 0 ? p.classe : 'C', created: now(), firstSale: null, lastSale: null, lastVisit: null, phone: str(p.tel, 30) || '—', stock: {}, stockAt: null, alc: !!p.alc, photoId: p.photoId || null };
     S.pdvs.push(x); audit('Création du PDV « ' + name + ' » par ' + who()); return { id: x.id, msg: 'PDV créé' + (lat == null ? ' (sans position GPS : à compléter lors de la prochaine visite)' : '') + ' — la première vente l’activera' }; },
-  visitFinish: function (p, a) { needRole(a, ['commercial']); var me = user(a.ref); var x = pdv(p.pdv); must(x && x.com === me.id, 'PDV hors de votre portefeuille.');
+  visitFinish: function (p, a) { needRole(a, ['commercial', 'distributeur', 'partenaire', 'cdi']); var key = actorKey(a); var me = a.role === 'commercial' ? user(a.ref) : null; var x = pdv(p.pdv);
+    must(pdvAllowed(a, x), 'PDV hors de votre portefeuille.'); if (a.role === 'commercial') must(me, 'Commercial introuvable.');
     must(p.result, 'Résultat de la visite obligatoire.'); must(p.photo || p.photoId || p.photoHash, 'Photo du point de vente obligatoire.');
-    var ts = p.ts && +p.ts < now() + 5 * 60000 && +p.ts > now() - 3 * DAY ? +p.ts : now(); // visite saisie hors connexion : horodatage d'origine
-    var gps = p.gps || null, flags = [];
+    // horaires réels (section 20) : début = « Démarrer la visite », fin = « Terminer la visite » ; heures du téléphone conservées hors connexion
+    var open = p.vid ? S.visits.find(function (z) { return z.id === p.vid; }) : null;
+    if (open) { must(open.open && open.by === key && open.pdv === x.id, 'Cette visite est déjà terminée ou ne vous appartient pas.'); }
+    var st = realTs(p.startTs != null ? p.startTs : p.ts), en = realTs(p.endTs != null ? p.endTs : now());
+    var ts = open ? open.startTs : st.ts; var endTs = Math.max(ts, en.ts);
+    var gps = p.gps || null, flags = open ? (open.flags || []).slice() : (st.flag ? [st.flag] : []); if (en.flag && p.endTs != null) flags.push(en.flag);
     if (!gps || gps.err) flags.push('GPS indisponible');
     else if (x.lat != null && gps.lat != null) { gps.dist = Math.round(haversine(x.lat, x.lng, gps.lat, gps.lng)); }
     if (gps && gps.dist != null && gps.dist > (S.params.gpsMaxDist || 100)) flags.push('position éloignée');
     if (gps && gps.acc != null && gps.acc > 150) flags.push('précision GPS faible');
     S.photoHashes = S.photoHashes || []; var h = p.photoHash || ''; if (h && S.photoHashes.indexOf(h) >= 0) flags.push('photo réutilisée'); if (h) { S.photoHashes.push(h); if (S.photoHashes.length > 5000) S.photoHashes.splice(0, 1000); }
     var lines = (p.lines || []).map(function (l) { return { sku: l.sku, units: intOf(l.packs) * P(l.sku).upp }; }).filter(function (l) { return l.units > 0; });
-    var recent = S.visits.find(function (v) { return v.pdv === x.id && v.by === me.id && ts - v.ts < 2 * HOUR && ts >= v.ts; }); if (recent && !lines.length) flags.push('revisite rapprochée');
-    var v = { id: ref('VIS'), pdv: x.id, by: me.id, ts: ts, gps: gps, photo: true, photoId: p.photoId || null, result: str(p.result, 60), status: flags.length ? 'à vérifier' : 'valide', flags: flags, avail: p.avail || {}, comment: str(p.comment, 300), offline: !!p.offline };
+    var recent = S.visits.find(function (v) { return v !== open && v.pdv === x.id && v.by === key && ts - v.ts < 2 * HOUR && ts >= v.ts; }); if (recent && !lines.length) flags.push('revisite rapprochée');
+    var vid = open ? open.id : (p.vid && /^VIS-[A-Z0-9-]{4,40}$/.test(p.vid) ? p.vid : ref('VIS')); must(open || !S.visits.some(function (z) { return z.id === vid; }), 'Visite déjà enregistrée.');
+    var v = open || { id: vid }; Object.assign(v, { pdv: x.id, by: key, ts: ts, startTs: ts, endTs: endTs, open: false, gps: gps || v.gps || null, photo: true, photoId: p.photoId || null, result: str(p.result, 60), status: flags.length ? 'à vérifier' : 'valide', flags: flags, avail: p.avail || {}, comment: str(p.comment, 300), offline: !!p.offline || !!v.offline });
     // position de référence du PDV : enregistrée à la première visite géolocalisée fiable
     if (x.lat == null && gps && gps.lat != null && gps.acc != null && gps.acc <= 50) { x.lat = gps.lat; x.lng = gps.lng; var xy = gpsToMap(x.lat, x.lng); x.x = xy[0]; x.y = xy[1]; x.demoPos = false; v.setRef = true; }
-    var msg = 'Visite enregistrée';
-    if (lines.length) { var seller = p.mode === 'direct' ? 'com:' + me.id : 'org:' + x.org;
-      var r = saleWithDelivery({ ts: ts, seller: seller, buyer: x.id, lines: lines, by: me.id, visit: v.id, pay: str(p.pay, 40) || 'Espèces' });
+    var msg = 'Visite enregistrée (' + hhmm(minOfDay(ts)) + ' → ' + hhmm(minOfDay(endTs)) + ')';
+    if (lines.length) { var seller = a.role === 'commercial' ? (p.mode === 'direct' ? 'com:' + me.id : 'org:' + x.org) : 'org:' + x.org;
+      var r = saleWithDelivery({ ts: ts, seller: seller, buyer: x.id, lines: lines, by: a.role === 'commercial' ? me.id : (org(x.org) || {}).com, agent: a.role === 'cdi' ? a.ref : null, visit: v.id, pay: str(p.pay, 40) || 'Espèces' });
       v.sale = r.s.id; resolveAlerts(x.id, lines.map(function (l) { return l.sku; }), 'vente');
-      if (r.s.kind === 'secondaire') notify('org:' + x.org, 'Commande à livrer', x.name + ' · ' + fmt(r.s.amount) + ' (commission provisoire)');
+      if (r.s.kind === 'secondaire' && a.role === 'commercial') notify('org:' + x.org, 'Commande à livrer', x.name + ' · ' + fmt(r.s.amount) + ' (commission provisoire)');
       msg = 'Visite et vente de ' + fmt(r.s.amount) + ' enregistrées · livraison ' + r.mv.id + ' en attente de validation'; }
-    S.visits.push(v); x.lastVisit = Math.max(x.lastVisit || 0, ts);
+    var vr = visitVisibility(p, a, x, v, ts, gps);
+    if (vr && vr.dep.length) msg += ' · ' + vr.dep.reduce(function (s0, d) { return s0 + d.qty; }, 0) + ' support(s) de visibilité ' + (vr.pending ? 'en attente de régularisation (stock insuffisant)' : 'déployé(s)');
+    if (!open) S.visits.push(v); delete v.legacy; x.lastVisit = Math.max(x.lastVisit || 0, ts);
+    var meName = a.role === 'commercial' ? me.name : actorKeyName(key);
     x.stock = {}; Object.keys(v.avail).forEach(function (k) { var s = v.avail[k]; if (s) x.stock[k] = s === 'present' ? 1 : 0; }); x.stockAt = ts;
     Object.keys(v.avail).filter(function (k) { return v.avail[k] === 'absent'; }).forEach(function (k) { if (!S.alerts.some(function (al) { return al.target === x.id && al.sku === k && al.status !== 'résolue'; })) {
-      S.alerts.push({ id: ref('ALT'), ts: ts, prio: x.classe === 'A' ? 'P1' : 'P2', kind: 'Rupture confirmée', target: x.id, sku: k, status: 'ouverte', note: 'Constatée en visite par ' + me.name });
-      ['mgr', me.id, 'org:' + x.org].forEach(function (t) { notify(t, 'Rupture ' + (x.classe === 'A' ? 'P1' : 'P2') + ' — ' + P(k).short, x.name); }); } });
+      S.alerts.push({ id: ref('ALT'), ts: ts, prio: x.classe === 'A' ? 'P1' : 'P2', kind: 'Rupture confirmée', target: x.id, sku: k, status: 'ouverte', note: 'Constatée en visite par ' + meName });
+      ['mgr', x.com, 'org:' + x.org].concat(a.role === 'cdi' ? [a.ref] : []).forEach(function (t) { notify(t, 'Rupture ' + (x.classe === 'A' ? 'P1' : 'P2') + ' — ' + P(k).short, x.name); }); } });
     audit('Visite ' + v.id + ' chez ' + x.name + (flags.length ? ' (à vérifier : ' + flags.join(', ') + ')' : ''));
     if (flags.length) msg += ' · à vérifier : ' + flags.join(', ');
     return { id: v.id, msg: msg }; },
@@ -804,7 +844,7 @@ var CMD = {
   /* ----- notifications ----- */
   notifRead: function (p, a) { var keys = notifKeysOf(a); must(keys.indexOf(p.to) >= 0, 'Notifications d’un autre utilisateur.'); S.notifs.forEach(function (n) { if (n.to === p.to) n.read = true; }); return { quiet: true }; }
 };
-function notifKeysOf(a) { if (a.role === 'manager') return ['mgr']; if (a.role === 'commercial' || a.role === 'cdi') return [a.ref]; if (a.role === 'pdv') return [a.ref]; return ['org:' + a.ref]; }
+function notifKeysOf(a) { if (a.role === 'manager') return ['mgr']; if (a.role === 'dg' || a.role === 'daf' || a.role === 'rcom' || a.role === 'gsenior') return [a.role]; if (a.role === 'gest') return [a.ref]; if (a.role === 'commercial' || a.role === 'cdi') return [a.ref]; if (a.role === 'pdv') return [a.ref]; return ['org:' + a.ref]; }
 /* vente + mouvement de livraison : créés ensemble ou pas du tout */
 function saleWithDelivery(o) {
   var lines = (o.lines || []).filter(function (l) { return l.units > 0; }); checkLines(lines);
@@ -820,16 +860,35 @@ function saleWithDelivery(o) {
 /* exécution d'une commande : droits + règles ; l'appelant gère la persistance (et le retour arrière côté serveur) */
 function runCommand(cmd, payload, actor) {
   var f = CMD[cmd]; must(f, 'Opération inconnue : ' + cmd);
+  // profils en consultation (gestionnaires) : refus par défaut, quelle que soit la commande
+  if (actor && READ_ONLY_ROLES[actor.role] && !READ_ONLY_ROLES[actor.role][cmd]) fail('Action non autorisée pour votre profil (consultation uniquement).');
+  payload = payload || {};
+  // idempotence : une opération retransmise (hors connexion, réponse perdue) n'est appliquée qu'une seule fois
+  var op = payload.opId ? String(payload.opId).slice(0, 60) : null; S.opLog = S.opLog || [];
+  if (op && S.opLog.indexOf(op) >= 0) return { dup: true, quiet: false, msg: 'Opération déjà synchronisée (aucun doublon créé)' };
   var prev = ACTOR; ACTOR = { role: actor.role, ref: actor.ref, name: actor.name || null };
-  try { ACTOR.name = actorName(ACTOR) + (actor.login ? ' [' + actor.login + ']' : ''); return f(payload || {}, ACTOR) || {}; }
+  try { ACTOR.name = actorName(ACTOR) + (actor.login ? ' [' + actor.login + ']' : ''); var r = f(payload, ACTOR) || {};
+    if (op) { S.opLog.push(op); if (S.opLog.length > 20000) S.opLog.splice(0, S.opLog.length - 20000); } return r; }
   finally { ACTOR = prev; }
 }
 
 /* ============ Vue filtrée par profil (le serveur n'envoie que les données autorisées) ============ */
 function viewFor(st, a) {
-  if (a.role === 'manager') return st;
+  if (a.role === 'manager') return st; // DCM : vue nationale à 360° (administration)
   var prev = S; bindState(st);
   try {
+    if (a.role === 'dg') { var dgv = Object.assign({}, st); dgv.notifs = st.notifs.filter(function (n) { return n.to === 'dg'; }); dgv.opLog = []; dgv.role = 'dg'; return dgv; } // DG : 360°, ses seules notifications
+    if (a.role === 'gsenior' || a.role === 'gest') return gestView(st, a);
+    if (a.role === 'daf') { // DAF : vue nationale financière, logistique et visibilité en consultation ; pas d'horaires terrain (annexe), pas de journal hors finance
+      var d = Object.assign({}, st); d.visits = st.visits.map(function (v) { return { id: v.id, pdv: v.pdv, by: v.by, ts: v.ts, result: v.result, status: v.status, sale: v.sale, vis: v.vis }; });
+      d.audit = []; d.notifs = st.notifs.filter(function (n) { return n.to === 'daf'; }); d.role = 'daf'; return d; }
+    if (a.role === 'rcom') { // Responsable Communication : module visibilité national uniquement, aucun droit commercial ou financier
+      var r = blankState(st.demo); r.v = st.v; r.created = st.created; r.vis = st.vis; r.role = 'rcom'; r.params = { gpsMaxDist: st.params.gpsMaxDist };
+      r.pdvs = st.pdvs.map(function (p) { return { id: p.id, code: p.code, name: p.name, type: p.type, city: p.city, commune: p.commune, org: p.org, com: p.com, x: p.x, y: p.y, lat: p.lat, lng: p.lng, classe: p.classe, created: p.created, demoPos: p.demoPos }; });
+      r.orgs = st.orgs.map(function (o) { return { id: o.id, type: o.type, name: o.name, city: o.city, com: o.com, partner: o.partner }; });
+      r.users = st.users.map(function (u) { return { id: u.id, name: u.name, role: u.role, org: u.org, city: u.city, status: u.status }; });
+      r.visits = st.visits.filter(function (v) { return v.vis; }).map(function (v) { return { id: v.id, pdv: v.pdv, by: v.by, ts: v.ts, vis: v.vis, photoId: v.photoId }; });
+      r.notifs = st.notifs.filter(function (n) { return n.to === 'rcom'; }); r.audit = []; return r; }
     var v = blankState(st.demo); v.v = st.v; v.params = st.params; v.products = st.products; v.created = st.created;
     var inSet = function (arr) { var o = {}; arr.forEach(function (x) { o[x] = 1; }); return function (k) { return !!o[k]; }; };
     var locs = [], orgIds = [], pdvIds = [], userIds = ['mgr1'];
@@ -864,7 +923,24 @@ function viewFor(st, a) {
       v.orders = st.orders.filter(function (x) { return x.org === a.ref; }); }
     else { v.comm = []; v.versements = []; v.payments = []; v.supplies = []; v.avoirs = []; v.orders = a.role === 'pdv' ? st.orders.filter(function (x) { return x.pdv === a.ref; }) : a.role === 'commercial' ? st.orders.filter(function (x) { return O(x.org); }) : []; }
     void saleIds;
-    v.visits = a.role === 'commercial' ? st.visits.filter(function (x) { return x.by === a.ref; }) : [];
+    // visites (horaires) : commercial = propre activité + réseau rattaché ; structure = propre + ses commerciaux ; commercial externe = individuel
+    var sk = a.role === 'pdv' ? [] : scopeKeys(a) || []; var SK = inSet(sk);
+    v.visits = st.visits.filter(function (x) { return SK(x.by); });
+    sk.forEach(function (k) { if (k.indexOf('org:') < 0 && !U(k)) { var uu = user(k); if (uu) v.users.push(uu); } });
+    // module visibilité filtré (21.14) : catalogue complet ; stocks, dotations, déploiements, constats et besoins du périmètre
+    var vlocs = sk.map(keyToLoc).filter(Boolean); var VL = inSet(vlocs); var V0 = st.vis || visBlank();
+    var visPdv = a.role === 'commercial' ? PV : inSet(st.pdvs.filter(function (p) { return a.role === 'pdv' ? false : p.org === (a.role === 'cdi' ? (user(a.ref) || {}).org : a.ref); }).map(function (p) { return p.id; }));
+    var mineOnly = a.role === 'cdi';
+    v.vis = { gammes: V0.gammes, types: V0.types, catalog: V0.catalog, stock: {}, ledger: (V0.ledger || []).filter(function (e) { return VL(e.loc); }).slice(-2000),
+      dotations: V0.dotations.filter(function (d) { return VL(d.from) || VL(d.to); }),
+      deployments: V0.deployments.filter(function (d) { return VL(d.loc); }),
+      obs: V0.obs.filter(function (o) { return mineOnly ? o.by === a.ref : visPdv(o.pdv) || SK(o.by); }),
+      needs: V0.needs.filter(function (n) { return mineOnly ? n.by === a.ref : visPdv(n.pdv) || SK(n.by); }) };
+    if (a.role === 'pdv') { v.vis.dotations = []; v.vis.deployments = []; v.vis.obs = []; v.vis.needs = []; v.vis.ledger = []; }
+    vlocs.forEach(function (l) { if (V0.stock[l]) v.vis.stock[l] = V0.stock[l]; });
+    // libellés des expéditeurs / destinataires visibles
+    v.vis.dotations.forEach(function (d) { [d.from, d.to].forEach(function (l) { if (l.indexOf('com:') === 0 || l.indexOf('cdi:') === 0) { var uu = user(l.slice(4)); if (uu && !v.users.some(function (z) { return z.id === uu.id; })) v.users.push({ id: uu.id, name: uu.name, role: uu.role, org: uu.org, city: uu.city }); }
+      if (l.indexOf('org:') === 0 && !v.orgs.some(function (o) { return o.id === l.slice(4); })) { var oo = org(l.slice(4)); if (oo) v.orgs.push({ id: oo.id, type: oo.type, name: oo.name, city: oo.city, com: oo.com, partner: oo.partner }); } }); });
     v.defects = st.defects.filter(function (d) { return L(d.loc); });
     v.losses = st.losses.filter(function (l) { return L(l.loc); });
     v.alerts = st.alerts.filter(function (al) { return PV(al.target) || L(al.target); });
@@ -875,6 +951,492 @@ function viewFor(st, a) {
     v.session = {}; v.role = a.role;
     return v;
   } finally { S = prev; if (prev) bindState(prev); }
+}
+
+/* =====================================================================================================
+   V7.0 — CAHIER DES CHARGES DU 26/11/2026 : sections 19 (rapports), 20 (horaires), 21 (visibilité)
+   Toutes les règles ci-dessous sont exécutées par le serveur ; le navigateur n'envoie que des intentions.
+   ===================================================================================================== */
+var SCHEMA = 72; // sous-version des données (migration additive, sans perte) — 71 : visibilité/horaires ; 72 : portefeuilles des gestionnaires
+var VIS_PHOTO_MSG = "Veuillez prendre une photo du support de visibilité déployé avant de passer à l'étape suivante.";
+var VIS_STATES = ['bon', 'moyen', 'dégradé'];
+var VF = ['recv', 'avail', 'res', 'out', 'dep', 'lost', 'dmg'];
+var VLBL = { recv: 'reçu', avail: 'disponible', res: 'réservé', out: 'affecté', dep: 'déployé', lost: 'perdu', dmg: 'endommagé' };
+var NA = 'Non applicable';
+function visBlank() {
+  return { gammes: ['BBL Energy', 'Turbo', 'BBL Jus', 'Maga Tapé', 'Multimarque'], types: ['Affiche', 'Banderole', 'Kakémono', 'Présentoir', 'Réfrigérateur', 'Parasol', 'Enseigne', 'Autocollant', 'Autre'],
+    catalog: [], stock: {}, dotations: [], deployments: [], obs: [], needs: [], ledger: [] };
+}
+/* migration additive V7.0 → V7.0 détaillée (schéma 71) : ajoute les nouvelles structures, ne modifie ni ne supprime aucune donnée */
+function upgrade71(st) {
+  if (!st || (st.schema || 0) >= SCHEMA) return st;
+  var from = st.schema || 0;
+  // schéma 72 : portefeuilles (ajout d'une liste et d'un champ « pf » sur les structures, valeur nulle = non attribué)
+  st.portfolios = st.portfolios || []; (st.orgs || []).forEach(function (o) { if (o.type !== 'BBL' && o.pf === undefined) o.pf = null; });
+  if (from >= 71) { st.schema = SCHEMA; st.upgradedAt = now(); return st; }
+  st.vis = st.vis || visBlank(); var b = visBlank(); Object.keys(b).forEach(function (k) { if (st.vis[k] === undefined) st.vis[k] = b[k]; });
+  st.opLog = st.opLog || [];
+  st.users = st.users || [];
+  [['dg1', 'Directeur Général', 'DG'], ['daf1', 'Directeur Administratif et Financier', 'DAF'], ['rcom1', 'Responsable Communication', 'RCOM']].forEach(function (x) { if (!st.users.some(function (u) { return u.id === x[0]; })) st.users.push({ id: x[0], name: x[1], role: x[2], org: 'dir' }); });
+  (st.visits || []).forEach(function (v) { if (v.startTs == null && v.endTs == null && !v.open) v.legacy = true; });
+  st.schema = SCHEMA; st.upgradedAt = now();
+  return st;
+}
+var vis = function () { if (!S.vis) S.vis = visBlank(); return S.vis; };
+var supItem = function (r) { return vis().catalog.find(function (c) { return c.ref === r; }); };
+var supName = function (r) { var c = supItem(r); return c ? c.ref + ' · ' + c.type + ' ' + c.gamme : r; };
+function zeroCell() { return { recv: 0, avail: 0, res: 0, out: 0, dep: 0, lost: 0, dmg: 0 }; }
+function vsGet(loc, r) { var c = ((vis().stock || {})[loc] || {})[r]; return c || zeroCell(); }
+function vsAdd(loc, r, field, d, why, refId) {
+  if (!d) return; var V = vis(); V.stock[loc] = V.stock[loc] || {}; var c = V.stock[loc][r] = V.stock[loc][r] || zeroCell();
+  c[field] += d; if (c[field] < 0) fail('Quantité insuffisante (' + VLBL[field] + ') : ' + supName(r) + ' chez ' + vlocName(loc) + '. Opération bloquée.');
+  V.ledger.push({ ts: now(), loc: loc, ref: r, f: field, d: d, why: why, id: refId, by: who() }); if (V.ledger.length > 40000) V.ledger.splice(0, V.ledger.length - 40000);
+}
+/* emplacements de supports : central (Responsable Communication), com:<commercial BBL>, org:<partenaire|distributeur>, cdi:<commercial externe> */
+function visLocOf(a) { if (!a) return null; if (a.role === 'rcom') return 'central'; if (a.role === 'commercial') return 'com:' + a.ref; if (a.role === 'distributeur' || a.role === 'partenaire') return 'org:' + a.ref; if (a.role === 'cdi') return 'cdi:' + a.ref; return null; }
+function vlocName(l) { if (!l) return '—'; if (l === 'central') return 'Stock central (Communication)';
+  if (l.indexOf('cdi:') === 0) { var u = user(l.slice(4)); return u ? u.name + ' (commercial · ' + shortName(u.org) + ')' : l; }
+  if (l.indexOf('com:') === 0) return uname(l.slice(4)) + ' (commercial BBL)'; if (l.indexOf('org:') === 0) { var o = org(l.slice(4)); return o ? o.name : l; } return l; }
+function vlocCity(l) { if (l.indexOf('com:') === 0) return (user(l.slice(4)) || {}).city || null; if (l.indexOf('org:') === 0) return (org(l.slice(4)) || {}).city || null; if (l.indexOf('cdi:') === 0) return (org((user(l.slice(4)) || {}).org) || {}).city || null; return null; }
+function visNotifKey(l) { if (l === 'central') return 'rcom'; if (l.indexOf('com:') === 0 || l.indexOf('cdi:') === 0) return l.slice(4); return l; }
+function visCanSend(from, to) {
+  if (!from || !to || from === to) return false;
+  if (from === 'central') { if (to.indexOf('com:') === 0) { var u = user(to.slice(4)); return !!u && u.role === 'COM'; } if (to.indexOf('org:') === 0) { var o = org(to.slice(4)); return !!o && o.type !== 'BBL'; } return false; }
+  if (from.indexOf('com:') === 0) return to.indexOf('org:') === 0 && (org(to.slice(4)) || {}).com === from.slice(4);
+  if (from.indexOf('org:') === 0) { if (to.indexOf('cdi:') !== 0) return false; var c = user(to.slice(4)); return !!c && c.role === 'CDI' && c.org === from.slice(4); }
+  return false;
+}
+/* identifiant d'acteur terrain (visites, constats) : commercial BBL / externe = identifiant utilisateur ; structure = org:<id> */
+function actorKey(a) { return a.role === 'distributeur' || a.role === 'partenaire' ? 'org:' + a.ref : a.ref; }
+var actorKeyName = function (k) { if (!k) return '—'; if (k.indexOf('org:') === 0) return shortName(k.slice(4)); var u = user(k); return u ? u.name + (u.role === 'CDI' ? ' (' + shortName(u.org) + ')' : '') : k; };
+function pdvAllowed(a, p) { if (!p) return false; if (a.role === 'commercial') return p.com === a.ref; if (a.role === 'distributeur' || a.role === 'partenaire') return p.org === a.ref; if (a.role === 'cdi') return p.org === (user(a.ref) || {}).org; return false; }
+/* périmètre (acteurs terrain visibles) selon la matrice des droits : section 20.06 et 21.14 */
+function scopeKeys(a) {
+  if (!a) return []; var r = a.role;
+  if (r === 'commercial') { var mine = S.orgs.filter(function (o) { return o.com === a.ref; }).map(function (o) { return o.id; });
+    return [a.ref].concat(mine.map(function (x) { return 'org:' + x; })).concat(S.users.filter(function (u) { return u.role === 'CDI' && mine.indexOf(u.org) >= 0; }).map(function (u) { return u.id; })); }
+  if (r === 'distributeur' || r === 'partenaire') return ['org:' + a.ref].concat(S.users.filter(function (u) { return u.role === 'CDI' && u.org === a.ref; }).map(function (u) { return u.id; }));
+  if (r === 'cdi') return [a.ref];
+  if (r === 'gest') { var po = pfOrgIds(pfOf(a)); return po.map(function (x) { return 'org:' + x; }).concat(S.users.filter(function (u) { return u.role === 'CDI' && po.indexOf(u.org) >= 0; }).map(function (u) { return u.id; })); }
+  if (r === 'manager' || r === 'dg' || r === 'gsenior') return null; // null = national
+  return []; // refus par défaut (DAF, Communication, PDV : aucun droit sur les horaires)
+}
+var keyToLoc = function (k) { if (k.indexOf('org:') === 0) return k; var u = user(k); return u ? (u.role === 'COM' ? 'com:' + k : u.role === 'CDI' ? 'cdi:' + k : null) : null; };
+var locToKey = function (l) { return l.indexOf('org:') === 0 ? l : l.indexOf(':') > 0 ? l.slice(l.indexOf(':') + 1) : l; };
+
+/* ---------- constats et besoins ---------- */
+function pdvVisState(pid) {
+  var L = vis().obs.filter(function (o) { return o.pdv === pid && o.status !== 'annulé'; }); if (!L.length) return { code: 'ne', label: 'Non évalué' };
+  var o = L.reduce(function (a, b) { return b.ts > a.ts ? b : a; }); // dernier constat selon la date réelle de visite (pas l'ordre de synchronisation)
+  return o.has === 'non' ? { code: 'non', label: 'Aucune visibilité', ts: o.ts, obs: o } : { code: o.state, label: 'Visibilité ' + o.state, ts: o.ts, obs: o };
+}
+var VIS_COLOR = { bon: '#2e7d32', moyen: '#E5C112', 'dégradé': '#E07B12', non: '#B83227', ne: '#9a9a9a' };
+function needOpenQty(n) { return n.status === 'ouvert' || n.status === 'en cours' ? (n.qtyNeed || 0) + (n.qtyReplace || 0) : 0; }
+function upsertNeed(pdvRec, need, key, ts) {
+  var V = vis(); var type = str(need.type, 40), gamme = str(need.gamme, 40) || '';
+  must(V.types.indexOf(type) >= 0, 'Type de support inconnu : ' + type); if (gamme) must(V.gammes.indexOf(gamme) >= 0, 'Gamme inconnue : ' + gamme);
+  var qn = intOf(need.qtyNeed || 0), qr = intOf(need.qtyReplace || 0); must(qn >= 0 && qr >= 0 && qn + qr > 0 && qn + qr < 10000, 'Quantités de besoin invalides.');
+  var ex = V.needs.find(function (n) { return n.pdv === pdvRec.id && n.type === type && (n.gamme || '') === gamme && (n.status === 'ouvert' || n.status === 'en cours'); });
+  if (ex) { // un constat répété met à jour le besoin, il ne s'additionne pas
+    ex.hist.push({ ts: now(), by: who(), what: 'Mise à jour terrain : ' + ex.qtyNeed + '+' + ex.qtyReplace + ' → ' + qn + '+' + qr }); ex.qtyNeed = qn; ex.qtyReplace = qr; ex.upd = ts; return ex; }
+  var n = { id: ref('BES'), pdv: pdvRec.id, zone: pdvRec.city, commune: pdvRec.commune, type: type, gamme: gamme, qtyNeed: qn, qtyReplace: qr, by: key, resp: pdvRec.com, status: 'ouvert', ts: ts, upd: ts, hist: [{ ts: now(), by: who(), what: 'Besoin créé en visite' }] };
+  V.needs.push(n); notify('rcom', 'Besoin terrain en supports', pdvRec.name + ' · ' + type + (gamme ? ' ' + gamme : '') + ' · ' + (qn + qr)); return n;
+}
+function reduceNeeds(pid, item, qty) {
+  vis().needs.filter(function (n) { return n.pdv === pid && n.type === item.type && (!n.gamme || n.gamme === item.gamme) && needOpenQty(n) > 0; }).forEach(function (n) {
+    if (qty <= 0) return; var a = Math.min(qty, n.qtyNeed); n.qtyNeed -= a; qty -= a; var b = Math.min(qty, n.qtyReplace); n.qtyReplace -= b; qty -= b;
+    n.hist.push({ ts: now(), by: who(), what: 'Installation de ' + (a + b) + ' ' + item.type }); if (needOpenQty(n) === 0) { n.status = 'satisfait'; n.doneTs = now(); } });
+}
+/* traitement visibilité d'une visite (constat obligatoire, déploiement conditionnel, besoins) */
+function visitVisibility(p, a, x, v, ts, gps) {
+  var vv = p.vis; if (!vv) return null; var V = vis(); var key = actorKey(a); var out = { obs: null, dep: [], needs: 0, pending: false };
+  must(vv.has === 'oui' || vv.has === 'non', 'Indiquez si le PDV dispose de supports de visibilité BBL.');
+  var state = vv.has === 'oui' ? vv.state : NA; if (vv.has === 'oui') must(VIS_STATES.indexOf(state) >= 0, 'Indiquez l’état de la visibilité (Bon, Moyen ou Dégradé).');
+  must(vv.deployed === 'oui' || vv.deployed === 'non', 'Indiquez si des supports de visibilité ont été déployés lors de cette visite.');
+  var items = [];
+  if (vv.deployed === 'oui') {
+    must(p.depPhotoId || p.depPhoto, VIS_PHOTO_MSG);
+    items = (vv.items || []).map(function (it) { var c = supItem(it.ref); must(c, 'Support inconnu : ' + it.ref); var q = intOf(it.qty); must(Number.isInteger(q) && q > 0 && q < 1000, 'Quantité installée invalide.'); return { c: c, q: q }; });
+    must(items.length, 'Sélectionnez le support déployé et la quantité installée.');
+    must(vv.has === 'oui', 'Après une installation, le constat doit indiquer la présence de visibilité (état après installation).');
+  }
+  var loc = visLocOf(a);
+  items.forEach(function (it) {
+    var dep = { id: ref('DEP'), visit: v.id, pdv: x.id, loc: loc, ref: it.c.ref, gamme: it.c.gamme, type: it.c.type, qty: it.q, photoId: p.depPhotoId || null, photoHash: p.depPhotoHash || null, ts: ts, by: key, gps: gps, status: 'validé' };
+    if (vsGet(loc, it.c.ref).avail >= it.q) {
+      vsAdd(loc, it.c.ref, 'avail', -it.q, 'Déploiement au PDV ' + x.name, dep.id); vsAdd(loc, it.c.ref, 'dep', it.q, 'Déploiement au PDV ' + x.name, dep.id);
+      var src = V.dotations.filter(function (d) { return d.to === loc && d.ref === it.c.ref && d.status === 'approuvée'; }).sort(function (m, n) { return m.decTs - n.decTs; })[0]; dep.dot = src ? src.id : null;
+      reduceNeeds(x.id, it.c, it.q);
+      if (vsGet(loc, it.c.ref).avail === 0) ['rcom', 'dg', 'mgr'].forEach(function (k) { notify(k, 'Rupture de supports', supName(it.c.ref) + ' · ' + vlocName(loc)); });
+    } else {
+      must(p.offline, 'Stock de supports insuffisant : ' + supName(it.c.ref) + ' (disponible ' + vsGet(loc, it.c.ref).avail + ').');
+      dep.status = 'en attente de régularisation'; out.pending = true; // saisie hors connexion conservée, aucun déstockage avant régularisation DCM
+      notify('mgr', 'Déploiement à régulariser (stock insuffisant)', x.name + ' · ' + supName(it.c.ref) + ' × ' + it.q); notify('rcom', 'Déploiement à régulariser (stock insuffisant)', x.name + ' · ' + supName(it.c.ref) + ' × ' + it.q);
+    }
+    V.deployments.push(dep); out.dep.push(dep);
+    ['dg', 'mgr', 'rcom'].forEach(function (k) { notify(k, 'Déploiement de supports de visibilité', x.name + ' · ' + it.c.type + ' ' + it.c.gamme + ' × ' + it.q + ' · ' + actorKeyName(key)); });
+  });
+  var o = { id: ref('OBS'), visit: v.id, pdv: x.id, by: key, ts: ts, has: vv.has, state: state, gps: gps, photoId: p.photoId || null, depPhotoId: items.length ? (p.depPhotoId || null) : null, status: 'valide' };
+  V.obs.push(o); out.obs = o;
+  (vv.needs || []).filter(function (n) { return n && (intOf(n.qtyNeed || 0) + intOf(n.qtyReplace || 0)) > 0; }).forEach(function (n) { upsertNeed(x, n, key, ts); out.needs++; });
+  v.vis = { has: vv.has, state: state, deployed: vv.deployed, dep: out.dep.map(function (d) { return d.id; }) };
+  return out;
+}
+
+/* ---------- horaires d'activité (section 20) — heure de Côte d'Ivoire = UTC+0 ---------- */
+var dayKeyUTC = function (ts) { return new Date(ts).toISOString().slice(0, 10); };
+var minOfDay = function (ts) { var d = new Date(ts); return d.getUTCHours() * 60 + d.getUTCMinutes() + d.getUTCSeconds() / 60; };
+function hhmm(min) { if (min == null || isNaN(min)) return '—'; var t = Math.round(min); return String(Math.floor(t / 60)).padStart(2, '0') + 'h' + String(t % 60).padStart(2, '0'); }
+var visitStart = function (v) { return v.startTs != null ? v.startTs : v.ts; };
+function periodRange(kind, refTs, from, to) {
+  var d = new Date(refTs == null ? now() : refTs); var y = d.getUTCFullYear(), m = d.getUTCMonth(), day0 = Date.UTC(y, m, d.getUTCDate());
+  if (kind === 'jour') return [day0, day0 + DAY];
+  if (kind === 'semaine') { var wd = (d.getUTCDay() + 6) % 7; return [day0 - wd * DAY, day0 + (7 - wd) * DAY]; }
+  if (kind === 'mois') return [Date.UTC(y, m, 1), Date.UTC(y, m + 1, 1)];
+  if (kind === 'trimestre') { var q = Math.floor(m / 3) * 3; return [Date.UTC(y, q, 1), Date.UTC(y, q + 3, 1)]; }
+  if (kind === 'annee') return [Date.UTC(y, 0, 1), Date.UTC(y + 1, 0, 1)];
+  must(from && to && +to >= +from, 'Période personnalisée invalide.'); var f = new Date(+from), t2 = new Date(+to);
+  return [Date.UTC(f.getUTCFullYear(), f.getUTCMonth(), f.getUTCDate()), Date.UTC(t2.getUTCFullYear(), t2.getUTCMonth(), t2.getUTCDate()) + DAY];
+}
+/* calcul pur : liste de visites → indicateurs journaliers et moyennes (aucune heure fictive, amplitude ≠ temps de travail) */
+function hoursOf(visits, from, to) {
+  var days = {};
+  visits.forEach(function (v) { var s = visitStart(v); if (s == null || s < from || s >= to) return; var k = dayKeyUTC(s);
+    var d = days[k] = days[k] || { day: k, n: 0, start: null, end: null, open: 0, legacy: 0, ids: {} }; if (d.ids[v.id]) return; d.ids[v.id] = 1; // pas de double comptage
+    d.n++; if (d.start == null || s < d.start) d.start = s;
+    if (v.endTs != null) { if (d.end == null || v.endTs > d.end) d.end = v.endTs; } else if (v.legacy) d.legacy++; else d.open++; });
+  var list = Object.keys(days).sort().map(function (k) { var d = days[k]; delete d.ids;
+    d.missingEnd = d.open > 0; d.amp = d.end != null && !d.open && !d.legacy && d.end >= d.start ? (d.end - d.start) / 60000 : null;
+    d.prod = d.amp ? Math.round(d.n / (d.amp / 60) * 100) / 100 : null; d.startMin = minOfDay(d.start); d.endMin = d.end != null ? minOfDay(d.end) : null; return d; });
+  var avg = function (arr) { return arr.length ? arr.reduce(function (a, b) { return a + b; }, 0) / arr.length : null; };
+  var withEnd = list.filter(function (d) { return d.endMin != null; }), withAmp = list.filter(function (d) { return d.amp != null; });
+  var ampH = withAmp.reduce(function (a, d) { return a + d.amp / 60; }, 0), nAmp = withAmp.reduce(function (a, d) { return a + d.n; }, 0);
+  return { days: list, nDays: list.length, visits: list.reduce(function (a, d) { return a + d.n; }, 0),
+    firstStart: list.length ? Math.min.apply(null, list.map(function (d) { return d.startMin; })) : null, lastEnd: withEnd.length ? Math.max.apply(null, withEnd.map(function (d) { return d.endMin; })) : null,
+    avgStart: avg(list.map(function (d) { return d.startMin; })), avgEnd: avg(withEnd.map(function (d) { return d.endMin; })), avgAmp: avg(withAmp.map(function (d) { return d.amp; })),
+    prod: ampH > 0 ? Math.round(nAmp / ampH * 100) / 100 : null, missingDays: list.filter(function (d) { return d.missingEnd; }).length, legacyDays: list.filter(function (d) { return d.legacy; }).length, ampDays: withAmp.length,
+    empty: !list.length, emptyLabel: 'Aucune activité terrain enregistrée' };
+}
+/* tableau par acteur : activité personnelle distincte, consolidation de structure sans doublon */
+function hoursTable(keys, from, to) {
+  var byKey = {}; S.visits.forEach(function (v) { (byKey[v.by] = byKey[v.by] || []).push(v); });
+  var rows = keys.map(function (k) { return { key: k, name: actorKeyName(k), h: hoursOf(byKey[k] || [], from, to) }; });
+  var orgRows = keys.filter(function (k) { return k.indexOf('org:') === 0; }).map(function (k) { var oid = k.slice(4); var team = S.users.filter(function (u) { return u.role === 'CDI' && u.org === oid; }).map(function (u) { return u.id; });
+    var all = (byKey[k] || []).slice(); team.forEach(function (t2) { all = all.concat(byKey[t2] || []); });
+    return { key: k + '+', name: shortName(oid) + ' — structure + équipe (consolidé)', h: hoursOf(all, from, to), consolidated: true }; });
+  return rows.concat(orgRows);
+}
+
+/* ---------- indicateurs de visibilité (section 21.13) ---------- */
+function visKpis(o) {
+  o = o || {}; var V = vis(); var pdvs = o.pdvs || S.pdvs; var pset = {}; pdvs.forEach(function (p) { pset[p.id] = 1; });
+  var from = o.from || 0, to = o.to || now() + DAY; var locs = o.locs; var inLoc = function (l) { return !locs || locs.indexOf(l) >= 0; };
+  var st = { bon: 0, moyen: 0, 'dégradé': 0, non: 0, ne: 0 }; pdvs.forEach(function (p) { st[pdvVisState(p.id).code]++; });
+  var evaluated = pdvs.length - st.ne, withVis = st.bon + st.moyen + st['dégradé'];
+  var deps = V.deployments.filter(function (d) { return d.status === 'validé' && pset[d.pdv] && d.ts >= from && d.ts < to && (!o.gamme || d.gamme === o.gamme) && (!o.type || d.type === o.type); });
+  var firstDep = {}; V.deployments.filter(function (d) { return d.status === 'validé'; }).forEach(function (d) { if (!firstDep[d.pdv] || d.ts < firstDep[d.pdv]) firstDep[d.pdv] = d.ts; });
+  var priorYes = function (pid) { return V.obs.some(function (ob) { return ob.pdv === pid && ob.has === 'oui' && ob.ts < from && !(ob.depPhotoId); }); };
+  var branded = Object.keys(firstDep).filter(function (pid) { return pset[pid] && firstDep[pid] >= from && firstDep[pid] < to && !priorYes(pid); }).length;
+  var needs = V.needs.filter(function (n) { return pset[n.pdv] && needOpenQty(n) > 0 && (!o.type || n.type === o.type) && (!o.gamme || !n.gamme || n.gamme === o.gamme); });
+  var refOk = function (r) { var c = supItem(r); return c && (!o.gamme || c.gamme === o.gamme) && (!o.type || c.type === o.type); };
+  // quantités reçues : dotations approuvées entrant dans le périmètre depuis l'extérieur (pas de double comptage des affectations internes)
+  var recvQ = V.dotations.filter(function (d) { return d.status === 'approuvée' && inLoc(d.to) && (locs ? locs.indexOf(d.from) < 0 : d.from === 'central') && refOk(d.ref) && d.decTs >= from && d.decTs < to; }).reduce(function (a, d) { return a + d.qty; }, 0);
+  var depQ = V.deployments.filter(function (d) { return d.status === 'validé' && d.dot && inLoc(d.loc) && refOk(d.ref) && d.ts >= from && d.ts < to; }).reduce(function (a, d) { return a + d.qty; }, 0);
+  var stockLocs = Object.keys(V.stock).filter(function (l) { return l !== 'central' && inLoc(l); }); var avail = 0, rupt = [];
+  stockLocs.forEach(function (l) { Object.keys(V.stock[l]).forEach(function (r) { if (!refOk(r)) return; var c = V.stock[l][r]; avail += c.avail; if (c.recv > 0 && c.avail === 0) rupt.push({ loc: l, ref: r }); }); });
+  var central = !locs ? Object.keys(V.stock.central || {}).filter(refOk).reduce(function (a, r) { var c = V.stock.central[r]; if (c.recv > 0 && c.avail === 0) rupt.push({ loc: 'central', ref: r }); return a + c.avail; }, 0) : 0;
+  var pend = V.dotations.filter(function (d) { return d.status === 'en attente' && (inLoc(d.to) || inLoc(d.from)) && refOk(d.ref); });
+  return { pdvs: pdvs.length, evaluated: evaluated, withVis: withVis, noVis: st.non, byState: st, notEvaluated: st.ne, branded: branded, needsOpen: needs.length, needsQty: needs.reduce(function (a, n) { return a + needOpenQty(n); }, 0),
+    received: recvQ, deployed: deps.reduce(function (a, d) { return a + d.qty; }, 0), deployedImputed: depQ, available: avail, central: central, ruptures: rupt, pending: pend.length, pendingLate: pend.filter(function (d) { return now() - d.ts >= 7 * DAY; }).length,
+    coverage: evaluated ? Math.round(withVis / evaluated * 1000) / 10 : null, evaluatedShare: pdvs.length ? Math.round(evaluated / pdvs.length * 1000) / 10 : null,
+    deployRate: recvQ ? Math.round(depQ / recvQ * 1000) / 10 : null };
+}
+/* proposition de commande (21.11) : besoins ouverts − stocks mobilisables − dotations en cours, par zone/gamme/type ; jamais de commande automatique */
+function visOrderProposal() {
+  var V = vis(); var rows = {}; var keyOf = function (z, g, t) { return z + '|' + g + '|' + t; };
+  var row = function (z, g, t) { var k = keyOf(z, g, t); return rows[k] = rows[k] || { zone: z, gamme: g, type: t, need: 0, field: 0, pending: 0 }; };
+  V.needs.forEach(function (n) { var q = needOpenQty(n); if (q > 0) row(n.zone || '—', n.gamme || 'Toutes gammes', n.type).need += q; });
+  Object.keys(V.stock).forEach(function (l) { if (l === 'central') return; var z = vlocCity(l) || '—'; Object.keys(V.stock[l]).forEach(function (r) { var c = supItem(r); if (!c || !V.stock[l][r].avail) return;
+    var k1 = rows[keyOf(z, c.gamme, c.type)] ? row(z, c.gamme, c.type) : rows[keyOf(z, 'Toutes gammes', c.type)] ? row(z, 'Toutes gammes', c.type) : null; if (k1) k1.field += V.stock[l][r].avail; }); });
+  V.dotations.filter(function (d) { return d.status === 'en attente'; }).forEach(function (d) { var z = vlocCity(d.to) || '—'; var k1 = rows[keyOf(z, d.gamme, d.type)] || rows[keyOf(z, 'Toutes gammes', d.type)]; if (k1) k1.pending += d.qty; });
+  var list = Object.keys(rows).map(function (k) { var r = rows[k]; r.toCover = Math.max(0, r.need - r.field - r.pending); return r; }).sort(function (a, b) { return (a.zone + a.gamme + a.type).localeCompare(b.zone + b.gamme + b.type); });
+  var nat = {}; list.forEach(function (r) { var k = r.gamme + '|' + r.type; nat[k] = nat[k] || { gamme: r.gamme, type: r.type, toCover: 0, central: 0 }; nat[k].toCover += r.toCover; });
+  Object.keys(V.stock.central || {}).forEach(function (r) { var c = supItem(r); if (!c) return; [c.gamme + '|' + c.type, 'Toutes gammes|' + c.type].forEach(function (k) { if (nat[k]) nat[k].central += V.stock.central[r].avail; }); });
+  var natList = Object.keys(nat).map(function (k) { var n = nat[k]; n.toOrder = Math.max(0, n.toCover - n.central); return n; });
+  return { rows: list, national: natList };
+}
+
+/* ---------- commandes V7.0 (ajoutées au registre des commandes) ---------- */
+function needVisLoc(a) { var l = visLocOf(a); must(l, 'Action non autorisée pour votre profil.'); return l; }
+var dotById = function (id) { var d = vis().dotations.find(function (x) { return x.id === id; }); must(d, 'Dotation introuvable (elle a peut-être été traitée par un autre utilisateur).'); return d; };
+function dotNotify(d, title, extra, alsoSender) {
+  var keys = ['dg', 'mgr', 'rcom', visNotifKey(d.to)]; if (alsoSender) keys.push(visNotifKey(d.from));
+  keys.filter(function (k, i, arr) { return arr.indexOf(k) === i; }).forEach(function (k) { notify(k, title, d.id + ' · ' + supName(d.ref) + ' × ' + d.qty + ' · ' + vlocName(d.from) + ' → ' + vlocName(d.to) + (extra ? ' · ' + extra : '')); });
+}
+Object.assign(CMD, {
+  /* catalogue des supports : administration DCM (21.05) */
+  visCatalogSave: function (p, a) { needRole(a, ['manager']); var V = vis(); var name = str(p.name, 80); must(name, 'Désignation obligatoire.'); must(V.types.indexOf(p.type) >= 0, 'Type de support invalide.'); must(V.gammes.indexOf(p.gamme) >= 0, 'Gamme invalide.');
+    var unit = str(p.unit, 20) || 'pièce'; var status = p.status === 'inactif' ? 'inactif' : 'actif';
+    if (p.ref) { var c = supItem(p.ref); must(c, 'Référence inconnue.'); var used = V.dotations.some(function (d) { return d.ref === c.ref; }); if (used) must(c.gamme === p.gamme && c.type === p.type, 'Gamme et type non modifiables : la référence a déjà été dotée (créez une nouvelle référence).');
+      c.name = name; c.unit = unit; c.status = status; c.type = p.type; c.gamme = p.gamme; audit('Support ' + c.ref + ' modifié'); return { id: c.ref, msg: 'Référence ' + c.ref + ' mise à jour' }; }
+    var n = V.catalog.length + 1; var r = 'SUP-' + String(n).padStart(4, '0'); while (supItem(r)) { n++; r = 'SUP-' + String(n).padStart(4, '0'); }
+    V.catalog.push({ ref: r, name: name, type: p.type, unit: unit, gamme: p.gamme, status: status, created: now() }); audit('Support ' + r + ' créé (' + p.type + ' · ' + p.gamme + ')'); return { id: r, msg: 'Référence ' + r + ' créée' }; },
+  visParamAdd: function (p, a) { needRole(a, ['manager']); var V = vis(); var kind = p.kind === 'type' ? 'types' : 'gammes'; var v = str(p.value, 40); must(v, 'Libellé obligatoire.'); must(V[kind].indexOf(v) < 0, 'Déjà présent.'); V[kind].push(v); audit((kind === 'types' ? 'Type de support' : 'Gamme') + ' ajouté : ' + v); return { msg: v + ' ajouté' }; },
+  /* entrée au stock central (Responsable Communication) */
+  visEntry: function (p, a) { needRole(a, ['rcom']); var c = supItem(p.ref); must(c && c.status === 'actif', 'Référence inconnue ou inactive.'); var q = intOf(p.qty); must(Number.isInteger(q) && q > 0 && q < 1e6, 'Quantité invalide.'); must(str(p.docRef), 'Référence du bon de réception obligatoire.');
+    var id = ref('ENT'); vsAdd('central', c.ref, 'recv', q, 'Réception fournisseur ' + str(p.docRef, 60), id); vsAdd('central', c.ref, 'avail', q, 'Réception fournisseur ' + str(p.docRef, 60), id);
+    audit('Entrée de supports ' + id + ' : ' + supName(c.ref) + ' × ' + q + ' (BL ' + str(p.docRef, 60) + ')'); return { id: id, msg: q + ' ' + c.unit + '(s) reçus au stock central' }; },
+  /* dotation / affectation : réservée chez l'expéditeur, aucun crédit avant approbation du bénéficiaire */
+  visDotCreate: function (p, a) { needRole(a, ['rcom', 'commercial', 'distributeur', 'partenaire']); var from = needVisLoc(a); var to = String(p.to || '');
+    must(visCanSend(from, to), 'Transfert hors périmètre : ce bénéficiaire n’est pas rattaché à votre circuit de dotation.');
+    var c = supItem(p.ref); must(c && c.status === 'actif', 'Support inconnu ou inactif.'); var q = intOf(p.qty); must(Number.isInteger(q) && q > 0 && q < 1e6, 'Quantité invalide.');
+    must(vsGet(from, c.ref).avail >= q, 'Stock de supports insuffisant : ' + supName(c.ref) + ' (disponible ' + vsGet(from, c.ref).avail + ').');
+    var parent = vis().dotations.filter(function (d) { return d.to === from && d.ref === c.ref && d.status === 'approuvée'; }).sort(function (x, y) { return y.decTs - x.decTs; })[0];
+    var d = { id: ref('DOT'), ref: c.ref, gamme: c.gamme, type: c.type, qty: q, from: from, to: to, ts: now(), by: who(), status: 'en attente', shipped: !!p.shipped, note: str(p.note, 200), parent: parent ? parent.id : null };
+    vsAdd(from, c.ref, 'avail', -q, 'Réservation dotation ' + d.id, d.id); vsAdd(from, c.ref, 'res', q, 'Réservation dotation ' + d.id, d.id);
+    vis().dotations.push(d); dotNotify(d, from === 'central' ? 'Nouvelle dotation de supports' : 'Nouvelle affectation de supports', 'à approuver par le bénéficiaire');
+    audit('Dotation ' + d.id + ' : ' + supName(c.ref) + ' × ' + q + ' → ' + vlocName(to)); return { id: d.id, msg: 'Dotation ' + d.id + ' envoyée : en attente d’approbation du bénéficiaire (quantité réservée)' }; },
+  visDotShip: function (p, a) { var d = dotById(p.id); must(visLocOf(a) === d.from, 'Seul l’expéditeur peut déclarer l’expédition.'); must(d.status === 'en attente' && !d.shipped, 'Expédition déjà déclarée ou dotation traitée.'); d.shipped = true; d.shipTs = now(); audit('Dotation ' + d.id + ' expédiée physiquement'); return { msg: 'Expédition physique enregistrée' }; },
+  visDotDecide: function (p, a) { var d = dotById(p.id); must(visLocOf(a) === d.to, 'Seul le bénéficiaire peut approuver ou rejeter cette dotation.');
+    must(d.status === 'en attente', 'Cette dotation a déjà été traitée (statut : ' + d.status + ').');
+    if (p.decision === 'approve') { vsAdd(d.from, d.ref, 'res', -d.qty, 'Dotation approuvée ' + d.id, d.id); vsAdd(d.from, d.ref, 'out', d.qty, 'Dotation approuvée ' + d.id, d.id);
+      vsAdd(d.to, d.ref, 'recv', d.qty, 'Dotation approuvée ' + d.id, d.id); vsAdd(d.to, d.ref, 'avail', d.qty, 'Dotation approuvée ' + d.id, d.id);
+      d.status = 'approuvée'; d.decTs = now(); d.decBy = who(); dotNotify(d, 'Dotation approuvée', null, true); audit('Dotation ' + d.id + ' approuvée par ' + who()); return { msg: 'Réception approuvée : ' + d.qty + ' support(s) crédité(s) à votre stock' }; }
+    must(p.decision === 'reject', 'Décision invalide.'); var why = str(p.reason, 300); must(why, 'Le motif du rejet est obligatoire.');
+    d.reason = why; d.decTs = now(); d.decBy = who();
+    if (d.shipped) { d.status = 'rejetée — retour à régulariser'; } // les supports expédiés restent réservés jusqu'au retour physique
+    else { vsAdd(d.from, d.ref, 'res', -d.qty, 'Dotation rejetée ' + d.id, d.id); vsAdd(d.from, d.ref, 'avail', d.qty, 'Dotation rejetée ' + d.id, d.id); d.status = 'rejetée'; }
+    dotNotify(d, 'Dotation rejetée', 'motif : ' + why, true); audit('Dotation ' + d.id + ' rejetée : ' + why); return { msg: 'Dotation rejetée — expéditeur et Responsable Communication informés' + (d.shipped ? ' (retour physique à régulariser)' : '') }; },
+  visDotReturn: function (p, a) { var d = dotById(p.id); must(visLocOf(a) === d.from || a.role === 'rcom', 'Seul l’expéditeur ou la Responsable Communication peut régulariser le retour.');
+    must(d.status === 'rejetée — retour à régulariser', 'Aucun retour à régulariser pour cette dotation.'); var got = intOf(p.received); must(Number.isInteger(got) && got >= 0 && got <= d.qty, 'Quantité retournée invalide (0 à ' + d.qty + ').');
+    vsAdd(d.from, d.ref, 'res', -d.qty, 'Retour régularisé ' + d.id, d.id); if (got) vsAdd(d.from, d.ref, 'avail', got, 'Retour régularisé ' + d.id, d.id); if (d.qty - got) vsAdd(d.from, d.ref, 'lost', d.qty - got, 'Retour incomplet ' + d.id, d.id);
+    d.status = 'rejetée — retour régularisé'; d.returned = got; d.retTs = now(); dotNotify(d, 'Retour de supports régularisé', got + ' retourné(s)', true); audit('Retour ' + d.id + ' régularisé : ' + got + '/' + d.qty); return { msg: 'Retour régularisé : ' + got + ' remis en disponible' + (d.qty - got ? ', ' + (d.qty - got) + ' en perte' : '') }; },
+  visDotCancel: function (p, a) { var d = dotById(p.id); must(visLocOf(a) === d.from, 'Seul l’expéditeur peut annuler.'); must(d.status === 'en attente' && !d.shipped, 'Annulation impossible (dotation traitée ou déjà expédiée).');
+    vsAdd(d.from, d.ref, 'res', -d.qty, 'Dotation annulée ' + d.id, d.id); vsAdd(d.from, d.ref, 'avail', d.qty, 'Dotation annulée ' + d.id, d.id); d.status = 'annulée'; d.decTs = now(); dotNotify(d, 'Dotation annulée', null, false); audit('Dotation ' + d.id + ' annulée'); return { msg: 'Dotation annulée, réservation libérée' }; },
+  visLoss: function (p, a) { var loc = needVisLoc(a); var c = supItem(p.ref); must(c, 'Support inconnu.'); var q = intOf(p.qty); must(Number.isInteger(q) && q > 0, 'Quantité invalide.'); must(p.kind === 'lost' || p.kind === 'dmg', 'Nature invalide.'); var why = str(p.reason, 200); must(why, 'Motif obligatoire.');
+    var id = ref('PER'); vsAdd(loc, c.ref, 'avail', -q, (p.kind === 'lost' ? 'Perte' : 'Dommage') + ' : ' + why, id); vsAdd(loc, c.ref, p.kind, q, (p.kind === 'lost' ? 'Perte' : 'Dommage') + ' : ' + why, id);
+    notify('rcom', p.kind === 'lost' ? 'Supports perdus' : 'Supports endommagés', supName(c.ref) + ' × ' + q + ' · ' + vlocName(loc)); audit((p.kind === 'lost' ? 'Perte' : 'Dommage') + ' de supports ' + id + ' : ' + supName(c.ref) + ' × ' + q); return { msg: 'Déclaration enregistrée' }; },
+  visNeedUpdate: function (p, a) { needRole(a, ['rcom', 'manager']); var n = vis().needs.find(function (x) { return x.id === p.id; }); must(n, 'Besoin introuvable.'); var why = str(p.reason, 200); must(why, 'Motif de la correction obligatoire.');
+    must(['ouvert', 'en cours', 'satisfait', 'annulé'].indexOf(p.status) >= 0, 'Statut invalide.'); var old = n.status + ' ' + n.qtyNeed + '+' + n.qtyReplace;
+    if (p.qtyNeed !== undefined && p.qtyNeed !== '') { var qn = intOf(p.qtyNeed); must(qn >= 0, 'Quantité invalide.'); n.qtyNeed = qn; } if (p.qtyReplace !== undefined && p.qtyReplace !== '') { var qr = intOf(p.qtyReplace); must(qr >= 0, 'Quantité invalide.'); n.qtyReplace = qr; }
+    n.status = p.status; n.upd = now(); n.hist.push({ ts: now(), by: who(), what: 'Correction : ' + old + ' → ' + n.status + ' ' + n.qtyNeed + '+' + n.qtyReplace + ' (' + why + ')' }); audit('Besoin ' + n.id + ' corrigé : ' + why); return { msg: 'Besoin mis à jour' }; },
+  /* régularisation DCM d'un déploiement saisi hors connexion sans stock suffisant (21.16) */
+  visDepResolve: function (p, a) { needRole(a, ['manager']); var d = vis().deployments.find(function (x) { return x.id === p.id; }); must(d && d.status === 'en attente de régularisation', 'Déploiement déjà régularisé.');
+    if (p.decision === 'valider') { must(vsGet(d.loc, d.ref).avail >= d.qty, 'Stock toujours insuffisant chez ' + vlocName(d.loc) + ' : approvisionnez d’abord ce détenteur.');
+      vsAdd(d.loc, d.ref, 'avail', -d.qty, 'Déploiement régularisé ' + d.id, d.id); vsAdd(d.loc, d.ref, 'dep', d.qty, 'Déploiement régularisé ' + d.id, d.id);
+      var src = vis().dotations.filter(function (x) { return x.to === d.loc && x.ref === d.ref && x.status === 'approuvée'; })[0]; d.dot = src ? src.id : null; d.status = 'validé'; reduceNeeds(d.pdv, supItem(d.ref) || d, d.qty); }
+    else { must(str(p.reason), 'Motif obligatoire.'); d.status = 'rejeté'; d.reason = str(p.reason, 200); }
+    d.resTs = now(); d.resBy = who(); ['rcom', visNotifKey(d.loc)].forEach(function (k) { notify(k, 'Déploiement ' + (d.status === 'validé' ? 'régularisé' : 'rejeté'), d.id + ' · ' + supName(d.ref) + ' × ' + d.qty); }); audit('Déploiement ' + d.id + ' : ' + d.status); return { msg: 'Déploiement ' + d.status }; },
+  /* tâche planifiée : dotations sans réponse depuis 7 jours calendaires → alerte, jamais d'accord automatique */
+  visReminders: function (p, a) { needRole(a, ['system', 'manager']); var n = 0;
+    vis().dotations.filter(function (d) { return d.status === 'en attente' && now() - d.ts >= 7 * DAY && !d.alert7; }).forEach(function (d) { d.alert7 = now(); n++;
+      ['rcom', 'dg', 'mgr', visNotifKey(d.to)].forEach(function (k) { notify(k, 'Dotation sans réponse depuis 7 jours', d.id + ' · ' + vlocName(d.to) + ' · ' + supName(d.ref) + ' × ' + d.qty + ' · ancienneté ' + Math.floor((now() - d.ts) / DAY) + ' j'); }); });
+    return { quiet: true, alerts: n }; },
+  /* notification interne émise par le serveur (diffusion des rapports) */
+  sysNotify: function (p, a) { needRole(a, ['system']); (p.to || []).filter(function (k, i, arr) { return k && arr.indexOf(k) === i; }).forEach(function (k) { notify(k, str(p.title, 120), str(p.body, 300)); }); return { quiet: true }; },
+  /* début de visite (section 20.02) : heure réelle conservée, même hors connexion */
+  visitStart: function (p, a) { needRole(a, ['commercial', 'distributeur', 'partenaire', 'cdi']); var x = pdv(p.pdv); must(pdvAllowed(a, x), 'PDV hors de votre portefeuille.');
+    var vid = String(p.vid || ''); must(/^VIS-[A-Z0-9-]{4,40}$/.test(vid), 'Identifiant de visite invalide.');
+    var ex = S.visits.find(function (v) { return v.id === vid; }); if (ex) return { id: vid, msg: 'Visite déjà démarrée', dup: true };
+    var ts = realTs(p.startTs); var v = { id: vid, pdv: x.id, by: actorKey(a), ts: ts.ts, startTs: ts.ts, endTs: null, open: true, status: 'en cours', flags: ts.flag ? [ts.flag] : [], gps: p.gps || null, offline: !!p.offline, result: 'Visite non terminée', avail: {} };
+    S.visits.push(v); x.lastVisit = Math.max(x.lastVisit || 0, ts.ts); return { id: vid, msg: 'Visite démarrée à ' + hhmm(minOfDay(ts.ts)) }; }
+});
+/* horodatage réel transmis par le téléphone : conservé s'il est plausible (≤ 30 jours, pas dans le futur) */
+function realTs(v) { var t = +v; if (t && t <= now() + 5 * 60000 && t >= now() - 30 * DAY) return { ts: t }; return { ts: now(), flag: v ? 'horodatage incohérent (heure du serveur utilisée)' : null }; }
+
+/* ---------- données des rapports intelligents (section 19) : agrégats vérifiés, jamais inventés ---------- */
+function rptScope(scope) {
+  var k = scope.kind, id = scope.id; var pdvs, orgIds, keys, label;
+  if (k === 'zone') { pdvs = S.pdvs.filter(function (p) { return p.city === id; }); orgIds = S.orgs.filter(function (o) { return o.type !== 'BBL' && o.city === id; }).map(function (o) { return o.id; }); label = 'Zone ' + id;
+    keys = S.users.filter(function (u) { return u.role === 'COM' && u.city === id; }).map(function (u) { return u.id; }).concat(orgIds.map(function (x) { return 'org:' + x; })).concat(S.users.filter(function (u) { return u.role === 'CDI' && orgIds.indexOf(u.org) >= 0; }).map(function (u) { return u.id; })); }
+  else if (k === 'portfolio') { var pfo = pfById(id) || { name: id }; orgIds = pfOrgIds(id); pdvs = S.pdvs.filter(function (p) { return orgIds.indexOf(p.org) >= 0; }); label = 'Portefeuille ' + pfo.name;
+    keys = orgIds.map(function (x) { return 'org:' + x; }).concat(S.users.filter(function (u) { return u.role === 'CDI' && orgIds.indexOf(u.org) >= 0; }).map(function (u) { return u.id; })); }
+  else if (k === 'partner' || k === 'distributor') { var o = org(id) || { name: id }; pdvs = S.pdvs.filter(function (p) { return p.org === id; }); orgIds = [id]; label = (k === 'partner' ? 'Partenaire ' : 'Distributeur ') + o.name;
+    keys = ['org:' + id].concat(S.users.filter(function (u) { return u.role === 'CDI' && u.org === id; }).map(function (u) { return u.id; })); }
+  else { pdvs = S.pdvs; orgIds = ACTORS().map(function (o) { return o.id; }); label = k === 'rcom' ? 'Visibilité commerciale — national' : 'National';
+    keys = COMS().map(function (u) { return u.id; }).concat(orgIds.map(function (x) { return 'org:' + x; })).concat(S.users.filter(function (u) { return u.role === 'CDI'; }).map(function (u) { return u.id; })); }
+  var pset = {}; pdvs.forEach(function (p) { pset[p.id] = 1; }); var kset = {}; keys.forEach(function (x) { kset[x] = 1; });
+  var locs = keys.map(keyToLoc).filter(Boolean);
+  return { label: label, pdvs: pdvs, pset: pset, orgIds: orgIds, keys: keys, kset: kset, locs: locs,
+    sale: function (s) { return k === 'national' || k === 'rcom' ? true : k === 'zone' ? !!pset[s.buyer] : k === 'portfolio' ? orgIds.indexOf(s.seller.slice(4)) >= 0 || !!pset[s.buyer] : s.seller === 'org:' + id; },
+    visit: function (v) { return k === 'national' || k === 'rcom' ? true : (k === 'zone' ? !!pset[v.pdv] : !!kset[v.by] || !!pset[v.pdv]); } };
+}
+var rnd1 = function (x) { return Math.round(x * 10) / 10; };
+var pcf = function (x) { return String(x).replace('.', ','); }; // décimales à la française
+function reportData(spec, ctx) {
+  ctx = ctx || {}; var t = ctx.now || now(); var from = spec.from, to = spec.to, len = to - from; var sc = rptScope(spec.scope); var kind = spec.scope.kind;
+  var inP = function (ts, a, b) { return ts >= a && ts < b; };
+  var salesP = function (a, b) { return S.sales.filter(function (s) { return inP(s.ts, a, b) && sc.sale(s); }); };
+  var cur = salesP(from, to), prev = salesP(from - len, from);
+  var sum = function (L, f) { return L.reduce(function (x, s) { return x + f(s); }, 0); };
+  var validated = function (s) { return s.deliv === 'livrée' || s.deliv === 'livrée avec écart'; };
+  var caDecl = sum(cur, function (s) { return s.amount; }), caVal = sum(cur.filter(validated), function (s) { return s.amount; }), caPrev = sum(prev.filter(validated), function (s) { return s.amount; });
+  var vol = {}; cur.forEach(function (s) { s.lines.forEach(function (l) { vol[l.sku] = (vol[l.sku] || 0) + l.units / P(l.sku).upp; }); });
+  var orgSet = {}; sc.orgIds.forEach(function (x) { orgSet[x] = 1; });
+  var enc = cashVers().filter(function (v) { return inP(v.confTs || v.ts, from, to) && (kind === 'national' || orgSet[v.org]); }).reduce(function (a, v) { return a + v.amount; }, 0);
+  var due = sc.orgIds.reduce(function (a, o) { return a + dueOf(o); }, 0), overdue = sc.orgIds.reduce(function (a, o) { return a + overdueOf(o); }, 0);
+  var stale = S.sales.filter(function (s) { return sc.sale(s) && s.deliv === 'en attente de validation' && t - s.ts > 10 * DAY; });
+  var commGen = S.comm.filter(function (c) { return inP(c.ts, from, to) && orgSet[c.ben]; }).reduce(function (a, c) { return a + c.amount; }, 0);
+  var commUnpaid = S.comm.filter(function (c) { return orgSet[c.ben] && c.state !== 'réglée'; }).reduce(function (a, c) { return a + c.amount; }, 0);
+  // objectif prorata de la période (objectifs CA : 30 jours pour les structures, mensuel pour les commerciaux)
+  var days = len / DAY; var tgt = null;
+  if (kind === 'partner' || kind === 'distributor') { var tt = S.targets[spec.scope.id]; if (tt && tt.ca) tgt = tt.ca * days / 30; }
+  else if (kind === 'portfolio') { var s1 = sc.orgIds.reduce(function (a, o) { return a + ((S.targets[o] || {}).ca || 0); }, 0); if (s1) tgt = s1 * days / 30; }
+  else if (kind === 'national' || kind === 'zone') { var cs = kind === 'zone' ? S.users.filter(function (u) { return u.role === 'COM' && u.city === spec.scope.id; }) : COMS(); var s0 = cs.reduce(function (a, u) { return a + ((S.targets[u.id] || {}).ca || 0); }, 0); if (s0) tgt = s0 * days / 30; }
+  var visits = S.visits.filter(function (v) { return inP(visitStart(v), from, to) && sc.visit(v); });
+  var vSale = visits.filter(function (v) { return v.sale || ['Vente réalisée', 'Commande prise'].indexOf(v.result) >= 0; }).length;
+  var uniq = {}; visits.forEach(function (v) { uniq[v.pdv] = 1; });
+  var newPdv = sc.pdvs.filter(function (p) { return inP(p.created, from, to); }).length, firstBuy = sc.pdvs.filter(function (p) { return p.firstSale && inP(p.firstSale, from, to); }).length;
+  var rupt = S.alerts.filter(function (al) { return al.status !== 'résolue' && (sc.pset[al.target] || (al.target.indexOf('org:') === 0 && orgSet[al.target.slice(4)])); });
+  var toCheck = visits.filter(function (v) { return v.status === 'à vérifier'; }).length;
+  var hrs = hoursOf(visits, from, to);
+  var vk = visKpis({ pdvs: sc.pdvs, from: from, to: to, locs: kind === 'national' || kind === 'rcom' ? null : sc.locs });
+  // couverture des données : dernière synchronisation par acteur (fournie par le serveur)
+  var sync = ctx.sync || {}; var lastData = ctx.lastData || null;
+  var missing = sc.keys.map(function (k2) { var nv = visits.filter(function (v) { return v.by === k2; }).length; var ls = sync[k2]; var info = [];
+    if (!nv && (k2.indexOf('org:') !== 0 || S.visits.some(function (v) { return v.by === k2; }))) info.push('aucune visite enregistrée sur la période');
+    if (ctx.sync && (!ls || t - ls > 48 * HOUR)) info.push(ls ? 'pas de synchronisation depuis ' + Math.floor((t - ls) / HOUR) + ' h' : 'aucune connexion enregistrée');
+    return info.length ? { who: actorKeyName(k2), what: info.join(' · ') } : null; }).filter(Boolean);
+  var R = { spec: spec, scopeLabel: sc.label, generated: t, lastData: lastData,
+    k: { caDecl: caDecl, caVal: caVal, caPrev: caPrev, evo: caPrev ? rnd1((caVal - caPrev) / caPrev * 100) : null, target: tgt ? Math.round(tgt) : null, ro: tgt ? rnd1(caVal / tgt * 100) : null, gap: tgt ? Math.round(caVal - tgt) : null,
+      vol: Object.keys(vol).map(function (s) { return { sku: s, name: P(s).short, packs: rnd1(vol[s]) }; }), sales: cur.length, enc: enc, due: due, overdue: overdue, stale: stale.length, staleAmt: sum(stale, function (s) { return s.amount; }),
+      commGen: commGen, commUnpaid: commUnpaid, visits: visits.length, visitsSale: vSale, conversion: visits.length ? rnd1(vSale / visits.length * 100) : null, uniques: Object.keys(uniq).length, newPdv: newPdv, firstBuy: firstBuy,
+      ruptures: rupt.length, toCheck: toCheck },
+    hours: { firstStart: hhmm(hrs.firstStart), lastEnd: hhmm(hrs.lastEnd), avgStart: hhmm(hrs.avgStart), avgEnd: hhmm(hrs.avgEnd), avgAmp: hhmm(hrs.avgAmp), prod: hrs.prod, days: hrs.nDays, missingDays: hrs.missingDays, legacyDays: hrs.legacyDays, empty: hrs.empty },
+    vis: vk, missing: missing };
+  if (kind === 'rcom') R.orders = visOrderProposal().national.filter(function (n) { return n.toOrder > 0; });
+  R.findings = rptFindings(R); R.actions = rptActions(R, sc); return R;
+}
+function rptFindings(R) {
+  var k = R.k, f = [], warn = [];
+  if (R.spec.scope.kind !== 'rcom') {
+    f.push('CA validé ' + fmt(k.caVal) + ' (CA déclaré ' + fmt(k.caDecl) + ')' + (k.ro != null ? ' pour un objectif proratisé de ' + fmt(k.target) + ', soit un R/O de ' + pcf(k.ro) + ' % et un écart de ' + fmt(k.gap) : ' — R/O non calculable (objectif absent ou nul)') + '.');
+    f.push(k.visits + ' visite(s) réalisée(s), dont ' + k.visitsSale + ' avec vente' + (k.conversion != null ? ' (conversion ' + pcf(k.conversion) + ' %)' : '') + ' ; ' + k.uniques + ' PDV unique(s) visité(s).');
+    if (k.evo != null) f.push('Évolution du CA validé par rapport à la période comparable précédente : ' + (k.evo >= 0 ? '+' : '') + pcf(k.evo) + ' %.'); else warn.push('Évolution non applicable : aucune vente validée sur la période précédente comparable.');
+    f.push('Encaissements confirmés : ' + fmt(k.enc) + ' ; créances en cours : ' + fmt(k.due) + (k.overdue ? ' dont ' + fmt(k.overdue) + ' échues' : '') + '.');
+    if (k.stale) warn.push(k.stale + ' vente(s) non validée(s) depuis plus de 10 jours (' + fmt(k.staleAmt) + ').');
+    if (k.ruptures) warn.push(k.ruptures + ' rupture(s) ouverte(s) dans le périmètre.');
+    if (k.toCheck) warn.push(k.toCheck + ' visite(s) marquée(s) « à vérifier » (GPS, photo ou horodatage) — sans présumer d’une faute.');
+    f.push(R.hours.empty ? 'Horaires : aucune activité terrain enregistrée.' : 'Horaires terrain : début moyen ' + R.hours.avgStart + ', fin moyenne ' + R.hours.avgEnd + ', amplitude moyenne ' + R.hours.avgAmp + (R.hours.prod != null ? ', productivité ' + String(R.hours.prod).replace('.', ',') + ' visite(s)/h' : '') + ' (amplitude ≠ temps de travail effectif).');
+    if (R.hours.missingDays) warn.push(R.hours.missingDays + ' journée(s) avec une fin de visite manquante (amplitude non définitive).');
+  }
+  var v = R.vis; f.push('Visibilité : ' + v.evaluated + ' PDV évalué(s) sur ' + v.pdvs + ', couverture ' + (v.coverage == null ? NA : pcf(v.coverage) + ' %') + ', ' + v.noVis + ' sans visibilité, ' + v.notEvaluated + ' non évalué(s) ; ' + v.deployed + ' support(s) déployé(s), taux de déploiement ' + (v.deployRate == null ? NA : pcf(v.deployRate) + ' %') + '.');
+  if (v.needsOpen) warn.push(v.needsOpen + ' besoin(s) ouvert(s) en supports (' + v.needsQty + ' unité(s)).');
+  if (v.pending) warn.push(v.pending + ' dotation(s) en attente d’approbation' + (v.pendingLate ? ', dont ' + v.pendingLate + ' depuis 7 jours ou plus' : '') + '.');
+  if (v.ruptures.length) warn.push(v.ruptures.length + ' rupture(s) de supports chez des détenteurs.');
+  if (R.missing.length) warn.push('Données manquantes ou non synchronisées pour ' + R.missing.length + ' acteur(s).');
+  return { facts: f, attention: warn };
+}
+function rptActions(R, sc) {
+  var A = [], k = R.k, due = function (d) { return dfull(R.generated + d * DAY); }; var kind = R.spec.scope.kind;
+  var owner = kind === 'partner' || kind === 'distributor' ? sc.label + ' et son commercial BBL référent' : kind === 'zone' ? 'Commerciaux BBL de la ' + sc.label.toLowerCase() : kind === 'rcom' ? 'Responsable Communication' : 'DCM';
+  if (kind !== 'rcom') {
+    if (k.stale) A.push({ action: 'Faire valider ou régulariser les ' + k.stale + ' vente(s) en attente depuis plus de 10 jours', owner: 'DCM / commerciaux BBL concernés', due: due(2), kpi: 'Ventes non validées > 10 j' });
+    if (k.ruptures) A.push({ action: 'Réapprovisionner les PDV et acteurs en rupture (' + k.ruptures + ')', owner: owner, due: due(2), kpi: 'Ruptures ouvertes' });
+    if (k.ro != null && k.ro < 90) A.push({ action: 'Renforcer les visites et la conversion pour combler l’écart de ' + fmt(Math.abs(k.gap)), owner: owner, due: due(7), kpi: 'R/O CA validé' });
+    if (k.overdue) A.push({ action: 'Relancer le recouvrement des créances échues (' + fmt(k.overdue) + ')', owner: owner, due: due(5), kpi: 'Créances échues' });
+    if (R.hours.missingDays) A.push({ action: 'Rappeler la clôture des visites (bouton « Terminer la visite »)', owner: owner, due: due(3), kpi: 'Jours avec fin manquante' });
+  }
+  if (R.vis.pendingLate) A.push({ action: 'Relancer les bénéficiaires des dotations en attente depuis 7 jours ou plus', owner: 'Responsable Communication', due: due(2), kpi: 'Dotations en attente ≥ 7 j' });
+  if (R.vis.needsOpen) A.push({ action: 'Traiter les besoins ouverts en supports (' + R.vis.needsQty + ' unité(s))', owner: 'Responsable Communication', due: due(7), kpi: 'Besoins ouverts' });
+  if (R.vis.notEvaluated && R.vis.pdvs) A.push({ action: 'Évaluer la visibilité des ' + R.vis.notEvaluated + ' PDV non évalués lors des prochaines visites', owner: kind === 'rcom' ? 'Acteurs terrain' : owner, due: due(14), kpi: 'Part évaluée' });
+  if (R.missing.length) A.push({ action: 'Vérifier la synchronisation des acteurs sans données récentes (' + R.missing.length + ')', owner: kind === 'rcom' ? 'Responsable Communication' : 'DCM', due: due(1), kpi: 'Couverture des données' });
+  return A.slice(0, 5);
+}
+var TYPE_LBL = { daily: 'journalier', weekly: 'hebdomadaire', monthly: 'mensuel' };
+/* rédaction automatique à partir des seuls agrégats (aucun chiffre n'est créé par le texte) */
+function reportText(R) {
+  var s = R.spec, L = [];
+  L.push('RAPPORT ' + TYPE_LBL[s.type].toUpperCase() + ' — ' + R.scopeLabel.toUpperCase());
+  L.push('Période : ' + dfull(s.from) + ' au ' + dfull(s.to - 1) + ' · généré le ' + new Date(R.generated).toLocaleString('fr-FR', { timeZone: 'UTC' }) + ' (heure de Côte d’Ivoire)' + (R.lastData ? ' · dernière donnée reçue : ' + new Date(R.lastData).toLocaleString('fr-FR', { timeZone: 'UTC' }) : ''));
+  if (R.missing.length) L.push('⚠ RAPPORT PROVISOIRE : données incomplètes pour ' + R.missing.length + ' acteur(s) (voir « Données manquantes »).');
+  L.push('', 'SYNTHÈSE — CONSTATS (chiffres issus du SI)'); R.findings.facts.slice(0, 5).forEach(function (x) { L.push('• ' + x); });
+  if (R.findings.attention.length) { L.push('', 'POINTS D’ATTENTION (constats à examiner — aucune cause n’est présumée)'); R.findings.attention.forEach(function (x) { L.push('• ' + x); }); }
+  if (s.scope.kind !== 'rcom') { L.push('', 'VOLUMES PAR PRODUIT'); if (R.k.vol.length) R.k.vol.forEach(function (v) { L.push('• ' + v.name + ' : ' + pcf(v.packs) + ' pk'); }); else L.push('• Aucune vente sur la période.'); }
+  if (R.orders && R.orders.length) { L.push('', 'PROPOSITION DE COMMANDE DE SUPPORTS (aucune commande automatique)'); R.orders.forEach(function (o) { L.push('• ' + o.type + ' · ' + o.gamme + ' : ' + o.toOrder + ' à commander (besoin non couvert ' + o.toCover + ', stock central ' + o.central + ')'); }); }
+  L.push('', 'PLAN D’ACTION PROPOSÉ (recommandations — à valider par le DCM)'); if (R.actions.length) R.actions.forEach(function (a, i) { L.push((i + 1) + '. ' + a.action + ' — responsable : ' + a.owner + ' — échéance proposée : ' + a.due + ' — indicateur : ' + a.kpi); }); else L.push('Aucune action prioritaire identifiée par les règles de calcul.');
+  if (R.missing.length) { L.push('', 'DONNÉES MANQUANTES'); R.missing.slice(0, 15).forEach(function (m) { L.push('• ' + m.who + ' : ' + m.what); }); }
+  L.push('', 'Les chiffres proviennent exclusivement des agrégats du SI. Ce rapport ne déclenche aucune action sur les stocks, ventes, commissions ou encaissements.');
+  return L.join('\n');
+}
+
+/* =====================================================================================================
+   GESTIONNAIRES (arbitrage du propriétaire, 27/11/2026)
+   - Gestionnaire Senior (rôle « gsenior », fiche utilisateur GSEN) : consultation nationale, finance en lecture seule.
+   - Gestionnaire (rôle « gest », fiche GEST rattachée à UN portefeuille « pf ») : consultation de son seul portefeuille, finance en lecture seule.
+   - Portefeuille = ensemble de partenaires / distributeurs (champ org.pf) ; en découlent leurs PDV, commerciaux externes,
+     ventes, livraisons, stocks, versements, commissions et règlements.
+   - Le portefeuille d'un gestionnaire est lu dans les données du serveur (jamais dans la requête du navigateur).
+   - Seul le DCM attribue les portefeuilles (02.03 « DCM seul réaffecte les portefeuilles »).
+   ===================================================================================================== */
+/* politique centrale des profils en consultation : REFUS PAR DÉFAUT de toute commande, sauf liste explicite */
+var READ_ONLY_ROLES = { gsenior: { notifRead: 1 }, gest: { notifRead: 1 } };
+function pfOf(a) { if (!a || a.role !== 'gest') return null; var u = user(a.ref); return u && u.role === 'GEST' && u.status !== 'inactif' && u.pf && (S.portfolios || []).some(function (p) { return p.id === u.pf; }) ? u.pf : null; }
+var pfOrgIds = function (pf) { return pf ? S.orgs.filter(function (o) { return o.type !== 'BBL' && o.pf === pf; }).map(function (o) { return o.id; }) : []; };
+var pfById = function (id) { return (S.portfolios || []).find(function (p) { return p.id === id; }); };
+/* autorisation centrale de consultation d'un portefeuille (utilisée par le serveur pour les API, exports et rapports) */
+function portfolioAllowed(a, pfId) { if (!a || !pfById(pfId)) return false; if (a.role === 'manager' || a.role === 'dg' || a.role === 'gsenior') return true; if (a.role === 'gest') return pfOf(a) === pfId; return false; }
+/* consultation nationale (exports nationaux) */
+var nationalAllowed = function (a) { return !!a && ['manager', 'dg', 'gsenior', 'daf'].indexOf(a.role) >= 0; };
+var gestsOf = function (pf) { return S.users.filter(function (u) { return u.role === 'GEST' && u.pf === pf && u.status !== 'inactif'; }); };
+/* synthèse d'un portefeuille (ou nationale si pf = null) : uniquement des agrégats calculés, aucune écriture */
+function portfolioSummary(pf) {
+  var t = now(); var orgs = pf === null ? ACTORS() : S.orgs.filter(function (o) { return o.type !== 'BBL' && o.pf === pf; });
+  var rows = orgs.map(function (o) { var loc = 'org:' + o.id; var sales30 = S.sales.filter(function (s) { return s.seller === loc && t - s.ts < 30 * DAY; });
+    return { id: o.id, name: o.name, type: o.type, city: o.city, pf: o.pf || null, com: uname(o.com), pdvs: S.pdvs.filter(function (p) { return p.org === o.id; }).length,
+      ca30: sales30.reduce(function (a, s) { return a + s.amount; }, 0), packs30: Math.round(sales30.reduce(function (a, s) { return a + s.packs; }, 0)),
+      enc30: cashVers().filter(function (v) { return v.org === o.id && t - (v.confTs || v.ts) < 30 * DAY; }).reduce(function (a, v) { return a + v.amount; }, 0),
+      due: dueOf(o.id), overdue: overdueOf(o.id), commDue: S.comm.filter(function (c) { return c.ben === o.id && c.state !== 'réglée'; }).reduce(function (a, c) { return a + c.amount; }, 0),
+      commPaid: S.payments.filter(function (p) { return p.ben === o.id; }).reduce(function (a, p) { return a + p.amount; }, 0), stockPacks: Math.round(totalUnits(loc) / PK) }; });
+  var tot = {}; ['pdvs', 'ca30', 'packs30', 'enc30', 'due', 'overdue', 'commDue', 'commPaid', 'stockPacks'].forEach(function (k) { tot[k] = rows.reduce(function (a, r) { return a + r[k]; }, 0); });
+  var p = pf ? pfById(pf) : null;
+  return { pf: pf, name: p ? p.name : 'National', gest: pf ? gestsOf(pf).map(function (u) { return u.name; }) : [], orgs: rows, totals: tot, generated: t };
+}
+Object.assign(CMD, {
+  /* administration des portefeuilles : DCM uniquement, chaque changement est journalisé avec l'ancienne et la nouvelle valeur */
+  pfSave: function (p, a) { needRole(a, ['manager']); var name = str(p.name, 60); must(name, 'Nom du portefeuille obligatoire.'); S.portfolios = S.portfolios || [];
+    if (p.id) { var x = pfById(p.id); must(x, 'Portefeuille introuvable.'); var old = x.name; x.name = name; audit('Portefeuille ' + x.id + ' renommé : ' + old + ' → ' + name); return { id: x.id, msg: 'Portefeuille renommé' }; }
+    must(!S.portfolios.some(function (z) { return z.name.toLowerCase() === name.toLowerCase(); }), 'Un portefeuille porte déjà ce nom.');
+    var n = S.portfolios.length + 1; var id = 'PF' + n; while (pfById(id)) { n++; id = 'PF' + n; } S.portfolios.push({ id: id, name: name, created: now() }); audit('Portefeuille ' + id + ' « ' + name + ' » créé'); return { id: id, msg: 'Portefeuille créé' }; },
+  pfAssignOrg: function (p, a) { needRole(a, ['manager']); var o = org(p.org); must(o && o.type !== 'BBL', 'Structure introuvable.'); var pf = p.pf || null; if (pf) must(pfById(pf), 'Portefeuille introuvable.');
+    if ((o.pf || null) === pf) return { msg: 'Inchangé' }; var old = o.pf || null; o.pf = pf; audit('Habilitation : ' + o.name + ' rattaché au portefeuille ' + (pf || 'aucun') + ' (ancien : ' + (old || 'aucun') + ')');
+    (old ? gestsOf(old) : []).concat(pf ? gestsOf(pf) : []).forEach(function (u) { notify(u.id, 'Portefeuille modifié', o.name + (pf ? ' → ' + pfById(pf).name : ' retiré')); }); return { msg: 'Rattachement enregistré (droits appliqués immédiatement)' }; },
+  staffCreate: function (p, a) { needRole(a, ['manager']); must(p.kind === 'GEST' || p.kind === 'GSEN', 'Profil invalide.'); var name = str(p.name, 60); must(name, 'Nom obligatoire.');
+    var pf = p.kind === 'GEST' ? (p.pf || null) : null; if (pf) must(pfById(pf), 'Portefeuille introuvable.'); var pre = p.kind === 'GEST' ? 'g' : 'gs'; var n = 1; while (user(pre + n)) n++;
+    S.users.push({ id: pre + n, name: name, role: p.kind, org: 'dir', pf: pf, status: 'actif', phone: str(p.phone, 30) });
+    audit('Habilitation : ' + (p.kind === 'GEST' ? 'gestionnaire' : 'gestionnaire senior') + ' « ' + name + ' » (' + pre + n + ') créé' + (pf ? ', portefeuille ' + pf : '')); return { id: pre + n, msg: 'Fiche créée (' + pre + n + ') : créez ensuite son compte de connexion' }; },
+  pfAssignGest: function (p, a) { needRole(a, ['manager']); var u = user(p.user); must(u && u.role === 'GEST', 'Gestionnaire introuvable.'); var pf = p.pf || null; if (pf) must(pfById(pf), 'Portefeuille introuvable.');
+    if ((u.pf || null) === pf) return { msg: 'Inchangé' }; var old = u.pf || 'aucun'; u.pf = pf; audit('Habilitation : portefeuille de ' + u.name + ' : ' + old + ' → ' + (pf || 'aucun'));
+    notify(u.id, 'Portefeuille attribué', pf ? pfById(pf).name : 'aucun portefeuille'); return { msg: 'Portefeuille attribué (droits appliqués immédiatement, y compris aux sessions ouvertes)' }; },
+  staffToggle: function (p, a) { needRole(a, ['manager']); var u = user(p.user); must(u && (u.role === 'GEST' || u.role === 'GSEN'), 'Gestionnaire introuvable.'); u.status = u.status === 'inactif' ? 'actif' : 'inactif';
+    audit('Habilitation : ' + u.name + ' ' + u.status); return { msg: u.name + ' : ' + u.status }; }
+});
+var emptyVis = function (st) { var V = st.vis || visBlank(); return { gammes: V.gammes, types: V.types, catalog: [], stock: {}, dotations: [], deployments: [], obs: [], needs: [], ledger: [] }; };
+/* vues des gestionnaires (le module visibilité n'est pas ouvert aux gestionnaires : 21.14 « aucun accès spécifique à ce stade ») */
+function gestView(st, a) {
+  if (a.role === 'gsenior') { var g = Object.assign({}, st); g.notifs = st.notifs.filter(function (n) { return n.to === 'gsenior'; }); g.vis = emptyVis(st); g.opLog = []; g.role = 'gsenior'; return g; }
+  var pf = pfOf(a); var oids = pfOrgIds(pf); var set = function (arr) { var o = {}; arr.forEach(function (x) { o[x] = 1; }); return function (k) { return !!o[k]; }; };
+  var O = set(oids), locs = oids.map(function (x) { return 'org:' + x; }), L = set(locs);
+  var pdvIds = st.pdvs.filter(function (p) { return O(p.org); }).map(function (p) { return p.id; }), PV = set(pdvIds);
+  var cdis = st.users.filter(function (u) { return u.role === 'CDI' && O(u.org); }).map(function (u) { return u.id; }), K = set(locs.concat(cdis));
+  var v = blankState(st.demo); v.v = st.v; v.params = st.params; v.products = st.products; v.created = st.created; v.role = 'gest';
+  v.portfolios = (st.portfolios || []).filter(function (p) { return p.id === pf; });
+  v.orgs = st.orgs.filter(function (o) { return o.id === 'dir' || O(o.id); });
+  var refs = {}; v.orgs.forEach(function (o) { if (o.com) refs[o.com] = 1; });
+  v.users = st.users.filter(function (u) { return u.id === 'mgr1' || u.id === a.ref || refs[u.id] || cdis.indexOf(u.id) >= 0; });
+  v.pdvs = st.pdvs.filter(function (p) { return PV(p.id); }); v.contracts = st.contracts.filter(function (c) { return O(c.org); }); v.attachHist = st.attachHist.filter(function (h) { return O(h.org); });
+  v.stock = {}; ['res', 'quar', 'defst', 'lit'].forEach(function (k) { v[k] = {}; });
+  locs.forEach(function (l) { if (st.stock[l]) v.stock[l] = st.stock[l]; ['res', 'quar', 'defst', 'lit'].forEach(function (k) { if (st[k] && st[k][l]) v[k][l] = st[k][l]; }); });
+  v.moves = st.moves.filter(function (m) { return L(m.from) || L(m.to) || PV(m.to); });
+  v.sales = st.sales.filter(function (s) { return L(s.seller) || PV(s.buyer); });
+  v.versements = st.versements.filter(function (x) { return O(x.org); }); v.comm = st.comm.filter(function (c) { return O(c.ben); }); v.payments = st.payments.filter(function (x) { return O(x.ben); });
+  v.supplies = st.supplies.filter(function (x) { return O(x.org); }); v.avoirs = st.avoirs.filter(function (x) { return O(x.org); }); v.orders = st.orders.filter(function (x) { return O(x.org); });
+  v.cancelled = (st.cancelled || []).filter(function (c) { return c.sale && (L(c.sale.seller) || PV(c.sale.buyer)); });
+  v.visits = st.visits.filter(function (x) { return PV(x.pdv) || K(x.by); });
+  v.defects = st.defects.filter(function (d) { return L(d.loc); }); v.losses = st.losses.filter(function (l) { return L(l.loc); });
+  v.alerts = st.alerts.filter(function (al) { return PV(al.target) || L(al.target); }); v.notifs = st.notifs.filter(function (n) { return n.to === a.ref; });
+  v.targets = {}; oids.forEach(function (k) { if (st.targets[k]) v.targets[k] = st.targets[k]; }); v.ledger = (st.ledger || []).filter(function (e) { return L(e.loc); }).slice(-3000);
+  v.audit = []; v.anomalies = []; v.vis = emptyVis(st); v.session = {}; return v;
 }
 
 /* ============ Contrôle d'intégrité (utilisé par les tests et l'écran Paramètres) ============ */
@@ -889,9 +1451,21 @@ function integrityCheck() {
   Object.keys(S.stock).forEach(function (l) { PRODUCTS.forEach(function (p) { if ((S.stock[l][p.sku] || 0) < qOf('res', l, p.sku)) issues.push('Réservé > physique ' + l + ' ' + p.sku); }); });
   var ids = {}; S.sales.forEach(function (s) { if (ids[s.id]) issues.push('Vente en double ' + s.id); ids[s.id] = 1; if (s.reversed > s.amount + 0.5) issues.push('Sur-reversement ' + s.id); });
   S.versements.forEach(function (v) { var al = (v.alloc || []).reduce(function (a, x) { return a + x.x; }, 0); if (v.status !== 'à confirmer' && v.status !== 'rejeté' && Math.abs(al + (v.unallocated || 0) - v.amount) > 0.5) issues.push('Versement non équilibré ' + v.id); });
+  // supports de visibilité : aucune quantité négative ; reçu = disponible + réservé + affecté + déployé + perdu + endommagé ; réservé = dotations en attente / retours à régulariser
+  if (S.vis) { var V = S.vis, resE = {};
+    V.dotations.forEach(function (d) { if (d.status === 'en attente' || d.status === 'rejetée — retour à régulariser') { var k = d.from + '|' + d.ref; resE[k] = (resE[k] || 0) + d.qty; } });
+    Object.keys(V.stock).forEach(function (l) { Object.keys(V.stock[l]).forEach(function (r) { var c = V.stock[l][r];
+      VF.forEach(function (f) { if (c[f] < 0 || !Number.isInteger(c[f])) issues.push('Supports ' + f + ' invalide ' + l + ' ' + r); });
+      if (c.avail + c.res + c.out + c.dep + c.lost + c.dmg !== c.recv) issues.push('Supports non équilibrés ' + l + ' ' + r);
+      if (c.res !== (resE[l + '|' + r] || 0)) issues.push('Réservation de supports incohérente ' + l + ' ' + r + ' : ' + c.res + ' ≠ ' + (resE[l + '|' + r] || 0)); }); });
+    var dids = {}; V.deployments.forEach(function (d) { if (dids[d.id]) issues.push('Déploiement en double ' + d.id); dids[d.id] = 1; }); }
+  var vids = {}; S.visits.forEach(function (v) { if (vids[v.id]) issues.push('Visite en double ' + v.id); vids[v.id] = 1; });
   return issues;
 }
 
 if (typeof module !== 'undefined' && module.exports) module.exports = { runCommand: runCommand, seed: seed, blankState: blankState, migrate: migrate, viewFor: viewFor, bindState: bindState, integrityCheck: integrityCheck,
   getState: function () { return S; }, avail: avail, availRaw: availRaw, dueOf: dueOf, overdueOf: overdueOf, qOf: qOf, stockOf: stockOf, computeAlerts: computeAlerts, commSum: commSum, P: P, PK: PK, ENGINE_VERSION: ENGINE_VERSION,
-  T: { ADJ: T_ADJ, RET: T_RET, ENTRY: T_ENTRY, DEFOUT: T_DEFOUT }, actorLoc: actorLoc, notifKeysOf: notifKeysOf };
+  T: { ADJ: T_ADJ, RET: T_RET, ENTRY: T_ENTRY, DEFOUT: T_DEFOUT }, actorLoc: actorLoc, notifKeysOf: notifKeysOf,
+  // V7.0 détaillée
+  upgrade71: upgrade71, SCHEMA: SCHEMA, VIS_PHOTO_MSG: VIS_PHOTO_MSG, vsGet: vsGet, visKpis: visKpis, visOrderProposal: visOrderProposal, pdvVisState: pdvVisState, hoursOf: hoursOf, hoursTable: hoursTable, periodRange: periodRange, hhmm: hhmm,
+  scopeKeys: scopeKeys, portfolioAllowed: portfolioAllowed, nationalAllowed: nationalAllowed, portfolioSummary: portfolioSummary, pfOf: pfOf, READ_ONLY_ROLES: READ_ONLY_ROLES, reportData: reportData, reportText: reportText, rptScope: rptScope, visLocOf: visLocOf, actorKeyName: actorKeyName, dfull: dfull, DAY: DAY, HOUR: HOUR };

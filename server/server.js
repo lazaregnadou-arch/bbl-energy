@@ -31,7 +31,9 @@ const PORT = +process.env.PORT || 8080, HOST = process.env.HOST || '0.0.0.0';
 const SESSION_MS = (+process.env.SESSION_HOURS || 12) * 3600e3;
 const BACKUP_HOURS = +process.env.BACKUP_HOURS || 6, BACKUP_KEEP = +process.env.BACKUP_KEEP || 30;
 const TRUST_PROXY = process.env.TRUST_PROXY === '1';
-const ROLES = ['manager', 'commercial', 'distributeur', 'partenaire', 'pdv', 'cdi'];
+const ROLES = ['manager', 'dg', 'daf', 'rcom', 'gsenior', 'gest', 'commercial', 'distributeur', 'partenaire', 'pdv', 'cdi'];
+const STAFF_ROLE = { dg: 'DG', daf: 'DAF', rcom: 'RCOM', gsenior: 'GSEN', gest: 'GEST' }; // rôle de compte → fiche utilisateur de l'état métier
+const RPT = require('./reports.js');
 const args = process.argv.slice(2), flag = n => args.includes(n), opt = n => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : null; };
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 
@@ -39,6 +41,13 @@ const log = (...a) => console.log(new Date().toISOString(), ...a);
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const isNew = !fs.existsSync(DB_FILE);
 const AUTO_INIT = isNew && !flag('--init') && (flag('--auto-init') || process.env.AUTO_INIT === '1');
+const APP_ENV = process.env.APP_ENV === 'recette' ? 'recette' : 'production'; // « recette » : bandeau visible et données fictives possibles au 1er démarrage
+/* Premier démarrage automatique (hébergeur) : mot de passe administrateur OBLIGATOIRE, vérifié AVANT de créer la base,
+   pour qu'aucun mot de passe provisoire n'apparaisse jamais dans les journaux de l'hébergeur. */
+if (AUTO_INIT && String(process.env.ADMIN_PASSWORD || '').length < 10) {
+  console.error('Premier démarrage refusé : définissez la variable ADMIN_PASSWORD (10 caractères minimum) chez l’hébergeur, puis redéployez. Aucune base n’a été créée.');
+  process.exit(1);
+}
 if (isNew && !flag('--init') && !AUTO_INIT) { console.error('Base absente. Initialisez-la d’abord :  node server/server.js --init  (ajoutez --demo pour un jeu de données de démonstration)'); process.exit(1); }
 if (!isNew && flag('--init') && !flag('--force')) { console.error('Une base existe déjà (' + DB_FILE + '). Ajoutez --force pour la RECRÉER (l’ancienne est conservée en .bak).'); process.exit(1); }
 if (!isNew && flag('--init') && flag('--force')) fs.renameSync(DB_FILE, DB_FILE + '.' + Date.now() + '.bak');
@@ -52,7 +61,12 @@ CREATE TABLE IF NOT EXISTS commands(id INTEGER PRIMARY KEY, version INTEGER, ts 
 CREATE INDEX IF NOT EXISTS commands_ts ON commands(ts);
 CREATE TABLE IF NOT EXISTS snapshots(version INTEGER PRIMARY KEY, ts INTEGER NOT NULL, reason TEXT, data BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS photos(id TEXT PRIMARY KEY, ts INTEGER NOT NULL, user_id INTEGER, mime TEXT NOT NULL, data BLOB NOT NULL);
-CREATE TABLE IF NOT EXISTS login_fail(k TEXT NOT NULL, ts INTEGER NOT NULL);`);
+CREATE TABLE IF NOT EXISTS login_fail(k TEXT NOT NULL, ts INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS reports(id TEXT PRIMARY KEY, key TEXT UNIQUE NOT NULL, type TEXT NOT NULL, scope_kind TEXT NOT NULL, scope_id TEXT NOT NULL, period_from INTEGER NOT NULL, period_to INTEGER NOT NULL,
+  generated INTEGER NOT NULL, status TEXT NOT NULL, data TEXT NOT NULL, text_initial TEXT NOT NULL, text_current TEXT NOT NULL, actions TEXT, comment TEXT, writer TEXT, versions TEXT NOT NULL DEFAULT '[]',
+  recipients TEXT NOT NULL DEFAULT '[]', parent TEXT, validated INTEGER, validated_by TEXT, shared INTEGER, shared_by TEXT);
+CREATE TABLE IF NOT EXISTS report_reads(report_id TEXT NOT NULL, user_id INTEGER NOT NULL, sent INTEGER NOT NULL, read INTEGER, role TEXT, PRIMARY KEY(report_id, user_id));
+CREATE TABLE IF NOT EXISTS report_runs(ts INTEGER NOT NULL, key TEXT, ok INTEGER NOT NULL, info TEXT);`);
 
 /* ---------- Mots de passe ---------- */
 const scrypt = (pw, salt) => crypto.scryptSync(String(pw), salt, 64, { N: 16384, r: 8, p: 1 }).toString('hex');
@@ -71,7 +85,9 @@ const biz = m => { const e = new Error(m); e.biz = true; return e; };
 
 /* ---------- État métier (source de vérité) ---------- */
 let STATE = null, VERSION = 0, CACHE = { v: -1 };
-function loadState() { const r = db.prepare('SELECT version, data FROM state WHERE id=1').get(); if (!r) return false; STATE = E.migrate(JSON.parse(r.data)); VERSION = r.version; return true; }
+let MIGRATED_FROM = null; // copie intégrale de l'état avant migration (sauvegardée sur disque avant toute écriture)
+function loadState() { const r = db.prepare('SELECT version, data FROM state WHERE id=1').get(); if (!r) return false; const raw = JSON.parse(r.data); const before = raw.schema || 0;
+  if (before < E.SCHEMA) MIGRATED_FROM = r.data; STATE = E.migrate(raw); VERSION = r.version; if (!STATE) { console.error('État illisible : migration impossible. Aucune donnée modifiée.'); process.exit(1); } return true; }
 function snapshot(reason) { const data = zlib.gzipSync(JSON.stringify(STATE)); db.prepare('INSERT OR REPLACE INTO snapshots(version,ts,reason,data) VALUES(?,?,?,?)').run(VERSION, Date.now(), reason, data);
   const keep = db.prepare('SELECT version FROM snapshots ORDER BY version DESC LIMIT 1 OFFSET 60').get(); if (keep) db.prepare('DELETE FROM snapshots WHERE version<=?').run(keep.version); }
 function commit(next, meta) {
@@ -94,13 +110,18 @@ function execute(user, cmd, payload, ip) {
   try {
     const actor = { role: user.role, ref: user.ref, name: user.display, login: user.login };
     const result = E.runCommand(cmd, payload, actor);
+    if (result && result.dup) { E.bindState(STATE); return result; } // retransmission : rien n'est réécrit
     commit(next, { user, cmd, payload: scrub(payload), ip });
     return result;
   } catch (e) { E.bindState(STATE); throw e; }
 }
-const scrub = p => { if (!p || typeof p !== 'object') return p; const c = Object.assign({}, p); delete c.photoData; return c; };
+const scrub = p => { if (!p || typeof p !== 'object') return p; const c = Object.assign({}, p); delete c.photoData; delete c.depPhotoData; return c; };
+/* exécution par le serveur lui-même (planificateur) : profil « system », jamais attribuable à un compte */
+const SYSTEM = { id: null, role: 'system', ref: 'system', display: 'Planificateur', login: 'système' };
+function systemExec(cmd, payload) { const next = structuredClone(STATE); E.bindState(next);
+  try { const r = E.runCommand(cmd, payload, { role: 'system', ref: 'system', name: 'Planificateur' }); commit(next, { user: null, cmd, payload }); return r; } catch (e) { E.bindState(STATE); throw e; } }
 function viewJSON(user) {
-  // vue complète (manager) mise en cache par version ; vues filtrées calculées à la demande
+  // vue complète (DCM) mise en cache par version ; vues filtrées calculées à la demande, à chaque requête, depuis la session et la base
   if (user.role === 'manager') { if (CACHE.v !== VERSION) CACHE = { v: VERSION, json: JSON.stringify({ v: VERSION, state: STATE }) }; return CACHE.json; }
   return JSON.stringify({ v: VERSION, state: E.viewFor(STATE, { role: user.role, ref: user.ref }) });
 }
@@ -118,6 +139,8 @@ if (flag('--init')) {
     add('koffi', 'Koffi N’Guessan', 'commercial', 'com1'); add('awa', 'Awa Traoré', 'commercial', 'com2');
     add('adjame', 'Dépôt Adjamé Plus', 'distributeur', 'd1'); add('gbeke', 'Gbêkê Distribution', 'distributeur', 'd2');
     add('ivoireboissons', 'Réseau Ivoire Boissons', 'partenaire', 'p1'); add('serge', 'Serge Kouadio', 'cdi', 'ci1');
+    add('directeur', 'Directeur Général', 'dg', 'dg1'); add('daf.bbl', 'Directeur Administratif et Financier', 'daf', 'daf1'); add('communication', 'Responsable Communication', 'rcom', 'rcom1');
+    add('gest.senior', 'Gestionnaire Senior', 'gsenior', 'gs1'); add('gest.abidjan', 'Gestionnaire Abidjan', 'gest', 'g1'); add('gest.interieur', 'Gestionnaire Intérieur', 'gest', 'g2');
     E.bindState(STATE); const pdvId = STATE.session.pdv; add('pdv.test', (STATE.pdvs.find(p => p.id === pdvId) || {}).name || 'PDV test', 'pdv', pdvId);
   }
   const txt = 'BBL ENERGY — IDENTIFIANTS INITIAUX (' + new Date().toLocaleString('fr-FR') + ')\n' + (demo ? 'ENVIRONNEMENT DE DÉMONSTRATION — données fictives\n' : 'ENVIRONNEMENT DE PRODUCTION\n') +
@@ -127,15 +150,17 @@ if (flag('--init')) {
   process.exit(0);
 }
 /* Premier démarrage d'un hébergement : base de PRODUCTION vide + compte manager.
-   Le mot de passe est celui saisi par le client dans la variable ADMIN_PASSWORD de l'hébergeur (jamais transmis à un tiers) ;
-   à défaut, un mot de passe provisoire est généré et écrit uniquement dans le journal du serveur. */
+   Le mot de passe est celui saisi par le client dans la variable ADMIN_PASSWORD de l'hébergeur (jamais transmis à un tiers ni écrit
+   dans les journaux) ; son absence est refusée plus haut, avant toute création de base. */
 if (AUTO_INIT) {
-  STATE = E.blankState(false); STATE.demo = false; STATE.audit = [{ ts: Date.now(), who: 'Système', role: 'système', what: 'Base de production initialisée automatiquement (premier démarrage)' }];
-  VERSION = 0; commit(STATE, { cmd: 'init-auto', user: null }); snapshot('Initialisation');
+  // environnement de RECETTE uniquement : données fictives de démonstration au premier démarrage (jamais en production)
+  const demoSeed = APP_ENV === 'recette' && process.env.AUTO_INIT_DEMO === '1';
+  STATE = demoSeed ? E.seed() : E.blankState(false); if (!demoSeed) STATE.demo = false;
+  STATE.audit = [{ ts: Date.now(), who: 'Système', role: 'système', what: demoSeed ? 'Base de RECETTE initialisée avec des données fictives de démonstration' : 'Base de production initialisée automatiquement (premier démarrage)' }];
+  VERSION = 0; commit(STATE, { cmd: demoSeed ? 'init-auto-recette' : 'init-auto', user: null }); snapshot('Initialisation');
   const login = (process.env.ADMIN_LOGIN || 'admin').trim().toLowerCase(); const u = createUser(login, 'Manager BBL', 'manager', 'mgr1');
-  const chosen = process.env.ADMIN_PASSWORD || '';
-  if (chosen.length >= 10) { setPassword(u.id, chosen, false); log('Base de production créée. Compte manager « ' + login + ' » avec le mot de passe défini dans ADMIN_PASSWORD.'); }
-  else { log('Base de production créée. Compte manager « ' + login + ' » — MOT DE PASSE PROVISOIRE : ' + u.password + ' (à changer à la première connexion)'); }
+  const kind = demoSeed ? 'Base de RECETTE (données fictives)' : 'Base de production';
+  setPassword(u.id, process.env.ADMIN_PASSWORD, false); log(kind + ' créée. Compte manager « ' + login + ' » avec le mot de passe défini dans ADMIN_PASSWORD.');
 }
 if (flag('--reset-password')) { const l = opt('--reset-password'); const u = db.prepare('SELECT id FROM users WHERE login=?').get(l); if (!u) { console.error('Compte introuvable'); process.exit(1); }
   const pw = newPassword(); setPassword(u.id, pw, true); db.prepare('DELETE FROM sessions WHERE user_id=?').run(u.id); db.prepare('UPDATE users SET active=1 WHERE id=?').run(u.id); console.log('Nouveau mot de passe provisoire pour ' + l + ' : ' + pw); process.exit(0); }
@@ -152,11 +177,33 @@ function fileBackup(tag) {
 }
 function exportPayload() { return { app: 'bbl-energy', format: 1, exported: new Date().toISOString(), version: VERSION, state: STATE,
   users: db.prepare('SELECT id, login, display, role, ref, active, created, last_login FROM users').all() }; }
+/* copie intégrale quotidienne de la base (photos, preuves, rapports, comptes compris) — restauration : remplacer bbl.db serveur arrêté */
+const DB_KEEP = +process.env.DB_BACKUP_KEEP || 7;
+function dbBackup(tag) {
+  const name = 'bbl-complet-' + new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '') + (tag ? '-' + tag : '') + '.db'; const p = path.join(BK_DIR, name);
+  db.exec("VACUUM INTO '" + p.replace(/'/g, "''") + "'");
+  const files = fs.readdirSync(BK_DIR).filter(f => /^bbl-complet-.*\.db$/.test(f)).sort(); while (files.length > DB_KEEP) fs.unlinkSync(path.join(BK_DIR, files.shift()));
+  return name;
+}
+const today = () => new Date().toISOString().slice(0, 10).replace(/-/g, '');
+const dailyDb = () => { try { if (!fs.readdirSync(BK_DIR).some(f => f.startsWith('bbl-complet-' + today()))) log('Copie intégrale de la base :', dbBackup('quotidienne')); } catch (e) { log('Copie intégrale en échec :', e.message); } };
 let lastBackupV = -1;
 setInterval(() => { try { if (VERSION !== lastBackupV) { fileBackup(); lastBackupV = VERSION; } } catch (e) { log('Sauvegarde automatique en échec :', e.message); } }, BACKUP_HOURS * 3600e3).unref();
-/* Sauvegarde et point de restauration de démarrage : faits seulement une fois le port obtenu (voir server.listen),
-   pour qu'une seconde instance lancée par erreur sur la même base n'y écrive rien avant d'échouer. */
-function startupBackup() { try { fileBackup('demarrage'); lastBackupV = VERSION; } catch (e) { log('Sauvegarde de démarrage en échec :', e.message); } snapshot('Démarrage du serveur'); }
+/* Sauvegarde, migration et point de restauration de démarrage : faits seulement une fois le port obtenu (voir server.listen),
+   pour qu'une seconde instance lancée par erreur sur la même base n'y écrive rien avant d'échouer (correction du 26/11/2026).
+   Exécution synchrone dans l'événement « listening » : aucune requête n'est traitée avant la fin de la migration. */
+function startupBackup() {
+if (MIGRATED_FROM) { // migration des données : sauvegarde intégrale AVANT écriture, puis enregistrement de l'état migré (réversible : ajouts uniquement)
+  const name = 'bbl-' + new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '') + '-v' + VERSION + '-avant-migration-schema' + E.SCHEMA + '.json.gz';
+  fs.writeFileSync(path.join(BK_DIR, name), zlib.gzipSync(JSON.stringify({ app: 'bbl-energy', format: 1, exported: new Date().toISOString(), version: VERSION, state: JSON.parse(MIGRATED_FROM),
+    users: db.prepare('SELECT id, login, display, role, ref, active, created, last_login FROM users').all() })));
+  db.prepare('INSERT OR REPLACE INTO snapshots(version,ts,reason,data) VALUES(?,?,?,?)').run(VERSION, Date.now(), 'Avant migration des données (schéma ' + E.SCHEMA + ')', zlib.gzipSync(MIGRATED_FROM));
+  commit(STATE, { cmd: 'migration-schema-' + E.SCHEMA, user: null }); log('Migration des données vers le schéma ' + E.SCHEMA + ' effectuée (sauvegarde préalable : ' + name + ')'); MIGRATED_FROM = null;
+}
+try { fileBackup('demarrage'); lastBackupV = VERSION; } catch (e) { log('Sauvegarde de démarrage en échec :', e.message); }
+dailyDb(); setInterval(dailyDb, 3600e3).unref();
+snapshot('Démarrage du serveur');
+}
 
 /* ---------- Sessions ---------- */
 const sha = s => crypto.createHash('sha256').update(s).digest('hex');
@@ -205,15 +252,164 @@ const err = (req, res, code, msg) => send(req, res, code, { error: msg });
 function readBody(req, limit) { return new Promise((ok, ko) => { let n = 0; const chunks = []; req.on('data', c => { n += c.length; if (n > limit) { ko(biz('Requête trop volumineuse.')); req.destroy(); } else chunks.push(c); });
   req.on('end', () => { try { ok(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); } catch (e) { ko(biz('Données illisibles.')); } }); req.on('error', ko); }); }
 function refLabel(role, ref) { E.bindState(STATE); const S = STATE;
-  if (role === 'manager') return 'National'; if (role === 'commercial' || role === 'cdi') { const u = S.users.find(x => x.id === ref); return u ? u.name + (role === 'cdi' ? ' · ' + ((S.orgs.find(o => o.id === u.org) || {}).name || u.org) : '') : '⚠ introuvable'; }
+  if (role === 'manager') return 'National';
+  if (role === 'gest') { const u = S.users.find(x => x.id === ref); const p = u && (S.portfolios || []).find(x => x.id === u.pf); return u ? u.name + ' · portefeuille ' + (p ? p.name : 'non attribué') : '⚠ introuvable'; }
+  if (STAFF_ROLE[role]) return 'National · ' + ((S.users.find(x => x.id === ref) || {}).name || ref); if (role === 'commercial' || role === 'cdi') { const u = S.users.find(x => x.id === ref); return u ? u.name + (role === 'cdi' ? ' · ' + ((S.orgs.find(o => o.id === u.org) || {}).name || u.org) : '') : '⚠ introuvable'; }
   if (role === 'pdv') { const p = S.pdvs.find(x => x.id === ref); return p ? p.name + ' · ' + p.code : '⚠ introuvable'; } const o = S.orgs.find(x => x.id === ref); return o ? o.name : '⚠ introuvable'; }
-function refExists(role, ref) { const S = STATE; if (role === 'manager') return S.users.some(u => u.id === ref && u.role === 'MGR'); if (role === 'commercial') return S.users.some(u => u.id === ref && u.role === 'COM'); if (role === 'cdi') return S.users.some(u => u.id === ref && u.role === 'CDI');
+function refExists(role, ref) { const S = STATE; if (role === 'manager') return S.users.some(u => u.id === ref && u.role === 'MGR');
+  if (STAFF_ROLE[role]) return S.users.some(u => u.id === ref && u.role === STAFF_ROLE[role]); if (role === 'commercial') return S.users.some(u => u.id === ref && u.role === 'COM'); if (role === 'cdi') return S.users.some(u => u.id === ref && u.role === 'CDI');
   if (role === 'pdv') return S.pdvs.some(p => p.id === ref); const o = S.orgs.find(x => x.id === ref); return !!o && o.type === (role === 'distributeur' ? 'Distributeur' : 'Partenaire'); }
 const usersList = () => db.prepare('SELECT id, login, display, role, ref, active, last_login FROM users ORDER BY role, display').all().map(u => ({ id: u.id, login: u.login, display: u.display, role: u.role, ref: u.ref, active: !!u.active, lastLogin: u.last_login, refLabel: refLabel(u.role, u.ref) }));
 
+/* ---------- Journal des accès refusés et des changements d'habilitation (table « commands », non modifiable depuis l'application) ---------- */
+function denied(user, what, ip, why) {
+  try { db.prepare('INSERT INTO commands(version,ts,user_id,login,cmd,payload,ok,error,ip) VALUES(?,?,?,?,?,?,0,?,?)').run(VERSION, Date.now(), user ? user.id : null, user ? user.login : null, 'ACCES REFUSE', String(what).slice(0, 300), String(why || 'non autorisé').slice(0, 300), ip || null); } catch (e) { }
+  log('Accès refusé', user ? user.login : '?', what, why || '');
+}
+function habLog(user, what, ip) { db.prepare('INSERT INTO commands(version,ts,user_id,login,cmd,payload,ok,error,ip) VALUES(?,?,?,?,?,?,1,NULL,?)').run(VERSION, Date.now(), user ? user.id : null, user ? user.login : 'système', 'HABILITATION', String(what).slice(0, 1000), ip || null); log('Habilitation :', what, 'par', user ? user.login : 'système'); }
+
+/* ---------- Portefeuilles : consultation et exports contrôlés par le serveur (gestionnaires) ----------
+   Les droits sont calculés à partir de la session (compte en base) et des rattachements de l'état métier ;
+   aucun identifiant de rôle, de portefeuille ou d'utilisateur fourni par le navigateur n'est pris en compte. */
+const actorOf = u => ({ role: u.role, ref: u.ref });
+function portfolioApi(req, res, user, rest, ip) {
+  E.bindState(STATE); const a = actorOf(user);
+  if (req.method !== 'GET') { denied(user, 'portfolios/' + rest + ' (' + req.method + ')', ip, 'lecture seule'); return err(req, res, 405, 'Consultation uniquement.'); }
+  if (rest === '') {
+    if (!['manager', 'dg', 'gsenior', 'gest'].includes(user.role)) { denied(user, 'portfolios', ip, 'profil sans portefeuille'); return err(req, res, 403, 'Accès non autorisé.'); }
+    const list = (STATE.portfolios || []).filter(p => E.portfolioAllowed(a, p.id)).map(p => { const s = E.portfolioSummary(p.id); return { id: p.id, name: p.name, gest: s.gest, orgs: s.orgs.length, totals: s.totals }; });
+    return send(req, res, 200, { portfolios: list, national: E.nationalAllowed(a) ? E.portfolioSummary(null).totals : null });
+  }
+  if (!E.portfolioAllowed(a, rest)) { denied(user, 'portfolios/' + rest, ip, 'portefeuille hors périmètre'); return err(req, res, 403, 'Portefeuille hors de votre périmètre.'); }
+  return send(req, res, 200, { portfolio: E.portfolioSummary(rest) });
+}
+const csvCell = c => { let v = c == null ? '' : String(c); if (/^[=+\-@]/.test(v) && isNaN(Number(v))) v = "'" + v; return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+function exportApi(req, res, user, rest, ip) {
+  E.bindState(STATE); const a = actorOf(user); let sum, fname;
+  if (rest === 'national.csv') { if (!E.nationalAllowed(a)) { denied(user, 'export/' + rest, ip, 'export national non autorisé'); return err(req, res, 403, 'Export national non autorisé pour votre profil.'); } sum = E.portfolioSummary(null); fname = 'national'; }
+  else { const m = /^portefeuille-([A-Za-z0-9_-]{1,20})\.csv$/.exec(rest); if (!m || !E.portfolioAllowed(a, m[1])) { denied(user, 'export/' + rest, ip, 'portefeuille hors périmètre'); return err(req, res, 403, 'Export hors de votre périmètre.'); } sum = E.portfolioSummary(m[1]); fname = 'portefeuille_' + m[1]; }
+  const pfName = id => ((STATE.portfolios || []).find(p => p.id === id) || {}).name || 'non attribué';
+  const rows = [['Structure', 'Type', 'Ville', 'Portefeuille', 'Commercial BBL', 'PDV', 'CA 30 j (F)', 'Packs 30 j', 'Encaissements 30 j (F)', 'Reste à reverser (F)', 'Dont échu (F)', 'Commissions non réglées (F)', 'Commissions réglées (F)', 'Stock (packs)']]
+    .concat(sum.orgs.map(o => [o.name, o.type, o.city, pfName(o.pf), o.com, o.pdvs, o.ca30, o.packs30, o.enc30, o.due, o.overdue, o.commDue, o.commPaid, o.stockPacks]))
+    .concat([['TOTAL ' + sum.name, '', '', '', '', sum.totals.pdvs, sum.totals.ca30, sum.totals.packs30, sum.totals.enc30, sum.totals.due, sum.totals.overdue, sum.totals.commDue, sum.totals.commPaid, sum.totals.stockPacks]]);
+  log('Export', fname, 'par', user.login);
+  return send(req, res, 200, '﻿' + rows.map(r => r.map(csvCell).join(';')).join('\r\n'), 'text/csv; charset=utf-8', { 'Content-Disposition': 'attachment; filename="BBL_' + fname + '_' + new Date().toISOString().slice(0, 10) + '.csv"' });
+}
+
+/* ---------- Rapports intelligents (section 19, 20.08, 21.15) ---------- */
+const notifKeyOfAccount = u => u.role === 'manager' ? 'mgr' : ['dg', 'daf', 'rcom', 'gsenior'].includes(u.role) ? u.role : (u.role === 'distributeur' || u.role === 'partenaire') ? 'org:' + u.ref : u.ref;
+function syncInfo() { // dernière opération acceptée par acteur terrain (couverture des données)
+  const out = {}; let last = null;
+  db.prepare('SELECT u.role, u.ref, MAX(c.ts) ts FROM commands c JOIN users u ON u.id=c.user_id WHERE c.ok=1 GROUP BY u.id').all().forEach(r => { const k = (r.role === 'distributeur' || r.role === 'partenaire') ? 'org:' + r.ref : r.ref; out[k] = Math.max(out[k] || 0, r.ts); });
+  db.prepare("SELECT role, ref, last_login FROM users WHERE last_login IS NOT NULL").all().forEach(r => { const k = (r.role === 'distributeur' || r.role === 'partenaire') ? 'org:' + r.ref : r.ref; out[k] = Math.max(out[k] || 0, r.last_login); });
+  const l = db.prepare('SELECT MAX(ts) t FROM commands WHERE ok=1 AND user_id IS NOT NULL').get(); last = l && l.t;
+  return { sync: out, lastData: last };
+}
+function buildReport(spec, t) {
+  E.bindState(STATE); const si = syncInfo(); const ctx = { now: t, sync: si.sync, lastData: si.lastData };
+  const data = E.reportData(spec, ctx); let text = E.reportText(data);
+  if (spec.type === 'daily' && spec.scope.kind !== 'rcom') { const d0 = new Date(spec.to - 1); const m0 = Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth(), 1);
+    const mtd = E.reportData(Object.assign({}, spec, { from: m0 }), ctx); data.mtd = mtd.k;
+    text = text.replace('\nPLAN D’ACTION', '\nCUMUL DU MOIS (du ' + E.dfull(m0) + ' au ' + E.dfull(spec.to - 1) + ')\n• CA validé ' + mtd.k.caVal.toLocaleString('fr-FR').replace(/ | /g, ' ') + ' F' + (mtd.k.ro != null ? ' · R/O ' + String(mtd.k.ro).replace('.', ',') + ' %' : ' · R/O non calculable') + ' · ' + mtd.k.visits + ' visite(s)\n\nPLAN D’ACTION'); }
+  return { data, text };
+}
+async function generateReport(spec, key, opts) {
+  opts = opts || {}; if (db.prepare('SELECT 1 FROM reports WHERE key=?').get(key)) return null; // clé unique : aucun doublon
+  const t = opts.now || Date.now(); const b = buildReport(spec, t); const w = await RPT.aiRewrite(b.text);
+  if (db.prepare('SELECT 1 FROM reports WHERE key=?').get(key)) return null;
+  const id = 'RPT-' + crypto.randomBytes(6).toString('hex').toUpperCase(); const isRcom = spec.scope.kind === 'rcom';
+  db.prepare('INSERT INTO reports(id,key,type,scope_kind,scope_id,period_from,period_to,generated,status,data,text_initial,text_current,actions,writer,versions,parent) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+    .run(id, key, spec.type, spec.scope.kind, String(spec.scope.id), spec.from, spec.to, t, isRcom ? 'transmis' : 'généré', JSON.stringify(b.data), w.text, w.text, JSON.stringify(b.data.actions), w.by, '[]', opts.parent || null);
+  if (isRcom) { // la Responsable Communication reçoit directement son rapport dédié à 08h00 (21.15) ; aucun envoi aux acteurs terrain
+    const rc = db.prepare("SELECT id FROM users WHERE role='rcom' AND active=1").all(); rc.forEach(u => db.prepare('INSERT OR IGNORE INTO report_reads(report_id,user_id,sent,role) VALUES(?,?,?,?)').run(id, u.id, t, 'destinataire'));
+    db.prepare('UPDATE reports SET shared=?, shared_by=? WHERE id=?').run(t, 'Planificateur', id); }
+  return id;
+}
+let RUNNING = false;
+async function runReports(t, force) {
+  if (RUNNING) return { skipped: true }; RUNNING = true; const made = [];
+  try { E.bindState(STATE); const eds = RPT.dueEditions(t); const scopes = RPT.scopesOf(STATE);
+    for (const ed of eds) for (const sc of scopes) { const key = ed.key + '|' + sc.kind + ':' + sc.id;
+      try { const id = await generateReport({ type: ed.type, from: ed.from, to: ed.to, scope: sc }, key, { now: t }); if (id) made.push({ id, key, kind: sc.kind }); }
+      catch (e) { db.prepare('INSERT INTO report_runs(ts,key,ok,info) VALUES(?,?,0,?)').run(Date.now(), key, String(e.message).slice(0, 300)); log('Rapport en échec', key, e.message);
+        try { systemExec('sysNotify', { to: ['mgr'], title: 'Échec de génération d’un rapport IA', body: key + ' · nouvelle tentative automatique dans une minute' }); } catch (x) { } } }
+    if (made.length) { db.prepare('INSERT INTO report_runs(ts,key,ok,info) VALUES(?,?,1,?)').run(Date.now(), null, made.length + ' rapport(s)');
+      const dcm = made.filter(m => m.kind !== 'rcom').length, rc = made.length - dcm; const to = []; if (dcm) to.push('mgr'); if (rc) to.push('rcom');
+      systemExec('sysNotify', { to: dcm ? ['mgr'] : [], title: 'Rapports IA disponibles', body: dcm + ' rapport(s) généré(s) à lire, modifier et valider (aucune diffusion sans votre validation)' });
+      if (rc) systemExec('sysNotify', { to: ['rcom'], title: 'Votre rapport IA visibilité est disponible', body: rc + ' rapport(s) — ' + new Date(t).toISOString().slice(0, 10) }); void to; }
+    return { made: made.length };
+  } finally { RUNNING = false; }
+}
+/* destinataires autorisés d'un rapport : périmètre + hiérarchie automatique (19.16) ; jamais d'élargissement */
+function reportAudience(r) {
+  E.bindState(STATE); const accounts = db.prepare('SELECT id, login, display, role, ref, active FROM users WHERE active=1').all(); const anomalies = [];
+  let primary = [], hier = () => [];
+  if (r.scope_kind === 'national') primary = accounts.filter(a => ['dg', 'daf', 'gsenior'].includes(a.role));
+  else if (r.scope_kind === 'portfolio') { const gs = STATE.users.filter(u => u.role === 'GEST' && u.pf === r.scope_id && u.status !== 'inactif').map(u => u.id);
+    primary = accounts.filter(a => a.role === 'gest' && gs.includes(a.ref)).concat(accounts.filter(a => a.role === 'gsenior'));
+    hier = () => { if (!gs.length) anomalies.push('Aucun gestionnaire actif rattaché à ce portefeuille.'); return accounts.filter(a => a.role === 'gsenior'); }; }
+  else if (r.scope_kind === 'rcom') primary = accounts.filter(a => a.role === 'rcom');
+  else if (r.scope_kind === 'zone') { const coms = STATE.users.filter(u => u.role === 'COM' && u.city === r.scope_id).map(u => u.id); primary = accounts.filter(a => a.role === 'commercial' && coms.includes(a.ref)).concat(accounts.filter(a => ['dg', 'gsenior'].includes(a.role))); }
+  else { const o = STATE.orgs.find(x => x.id === r.scope_id); primary = accounts.filter(a => (a.role === 'partenaire' || a.role === 'distributeur') && a.ref === r.scope_id);
+    hier = () => { const h = accounts.filter(a => a.role === 'commercial' && o && a.ref === o.com); if (!o || !o.com || !h.length) anomalies.push('Commercial BBL de rattachement sans compte actif : à régulariser par le DCM.');
+      const gs = o && o.pf ? STATE.users.filter(u => u.role === 'GEST' && u.pf === o.pf && u.status !== 'inactif').map(u => u.id) : []; const hg = accounts.filter(a => a.role === 'gest' && gs.includes(a.ref));
+      if (!hg.length) anomalies.push('Aucun gestionnaire de rattachement actif (structure sans portefeuille ou portefeuille sans gestionnaire) : aucun accès élargi.'); return h.concat(hg); }; }
+  return { primary, hierarchy: hier(), anomalies };
+}
+const pubReport = r => ({ id: r.id, key: r.key, type: r.type, scopeKind: r.scope_kind, scopeId: r.scope_id, from: r.period_from, to: r.period_to, generated: r.generated, status: r.status, parent: r.parent, writer: r.writer, validated: r.validated, shared: r.shared });
+async function reportsApi(req, res, user, rest, ip) {
+  const isDcm = user.role === 'manager';
+  if (rest === '' && req.method === 'GET') {
+    if (isDcm) return send(req, res, 200, { reports: db.prepare('SELECT * FROM reports ORDER BY generated DESC, key LIMIT 600').all().map(r => Object.assign(pubReport(r), { reads: db.prepare('SELECT COUNT(*) n, COUNT(read) r FROM report_reads WHERE report_id=?').get(r.id) })) });
+    return send(req, res, 200, { reports: db.prepare("SELECT r.*, rr.read rd, rr.sent st FROM reports r JOIN report_reads rr ON rr.report_id=r.id AND rr.user_id=? WHERE r.status IN ('partagé','transmis') ORDER BY r.generated DESC LIMIT 200").all(user.id).map(r => Object.assign(pubReport(r), { read: r.rd, sent: r.st })) });
+  }
+  if (rest === 'run' && req.method === 'POST') { if (!isDcm) { denied(user, 'reports/run', ip, 'réservé au DCM'); return err(req, res, 403, 'Réservé au DCM.'); } const b = await readBody(req, 1e4);
+    const at = b.at && process.env.REPORT_TEST_CLOCK === '1' ? +new Date(b.at) : Date.now(); return send(req, res, 200, await runReports(at, true)); }
+  const m = /^(RPT-[0-9A-F]{12})(\/recipients)?$/.exec(rest); if (!m) return err(req, res, 404, 'Rapport introuvable.');
+  const r = db.prepare('SELECT * FROM reports WHERE id=?').get(m[1]); if (!r) return err(req, res, 404, 'Rapport introuvable.');
+  if (!isDcm) { // destinataire : lecture seule de la version diffusée, uniquement s'il fait partie des destinataires habilités
+    const rr = db.prepare('SELECT * FROM report_reads WHERE report_id=? AND user_id=?').get(r.id, user.id);
+    if (!rr || !['partagé', 'transmis'].includes(r.status) || req.method !== 'GET' || m[2]) { denied(user, 'reports/' + rest + ' (' + req.method + ')', ip, 'rapport hors périmètre ou lecture seule'); return err(req, res, 403, 'Rapport hors de votre périmètre.'); }
+    if (!rr.read) db.prepare('UPDATE report_reads SET read=? WHERE report_id=? AND user_id=?').run(Date.now(), r.id, user.id);
+    return send(req, res, 200, { report: Object.assign(pubReport(r), { text: r.text_current, actions: JSON.parse(r.actions || '[]'), comment: r.comment }) });
+  }
+  if (m[2]) { const a = reportAudience(r); const f = x => ({ id: x.id, login: x.login, display: x.display, role: x.role }); return send(req, res, 200, { primary: a.primary.map(f), hierarchy: a.hierarchy.map(f), anomalies: a.anomalies }); }
+  if (req.method === 'GET') return send(req, res, 200, { report: Object.assign(pubReport(r), { data: JSON.parse(r.data), textInitial: r.text_initial, text: r.text_current, actions: JSON.parse(r.actions || '[]'), comment: r.comment, versions: JSON.parse(r.versions), recipients: JSON.parse(r.recipients),
+    reads: db.prepare('SELECT rr.*, u.login, u.display, u.role urole FROM report_reads rr JOIN users u ON u.id=rr.user_id WHERE rr.report_id=? ORDER BY rr.role, u.display').all(r.id) }) });
+  const b = await readBody(req, 3e5); const now = Date.now(); const versions = JSON.parse(r.versions);
+  const locked = ['partagé', 'transmis'].includes(r.status);
+  if (b.action === 'save') { if (locked) throw biz('Version déjà diffusée : régénérez pour créer une nouvelle version (la version partagée reste inchangée).');
+    const text = String(b.text == null ? r.text_current : b.text).slice(0, 60000); const actions = Array.isArray(b.actions) ? b.actions.slice(0, 10).map(x => ({ action: String(x.action || '').slice(0, 300), owner: String(x.owner || '').slice(0, 120), due: String(x.due || '').slice(0, 40), kpi: String(x.kpi || '').slice(0, 120) })).filter(x => x.action) : JSON.parse(r.actions || '[]');
+    versions.push({ ts: now, by: user.login, text: r.text_current, actions: JSON.parse(r.actions || '[]'), comment: r.comment });
+    db.prepare("UPDATE reports SET text_current=?, actions=?, comment=?, versions=?, status='brouillon', validated=NULL WHERE id=?").run(text, JSON.stringify(actions), String(b.comment || '').slice(0, 2000), JSON.stringify(versions.slice(-30)), r.id);
+    log('Rapport', r.id, 'brouillon enregistré par', user.login); return send(req, res, 200, { ok: true, status: 'brouillon' }); }
+  if (b.action === 'regenerate') { const spec = { type: r.type, from: r.period_from, to: r.period_to, scope: { kind: r.scope_kind, id: r.scope_id } };
+    if (locked) { const n = db.prepare('SELECT COUNT(*) n FROM reports WHERE key LIKE ?').get(r.key.split('#')[0] + '#%').n + 2; const id = await generateReport(spec, r.key.split('#')[0] + '#v' + n, { parent: r.id });
+      return send(req, res, 200, { ok: true, id, msg: 'Nouvelle version générée ; la version diffusée reste inchangée.' }); }
+    const bb = buildReport(spec, now); const w = await RPT.aiRewrite(bb.text); versions.push({ ts: now, by: user.login + ' (avant régénération)', text: r.text_current, actions: JSON.parse(r.actions || '[]'), comment: r.comment });
+    db.prepare("UPDATE reports SET data=?, text_initial=?, text_current=?, actions=?, writer=?, versions=?, status='généré', generated=?, validated=NULL WHERE id=?").run(JSON.stringify(bb.data), w.text, w.text, JSON.stringify(bb.data.actions), w.by, JSON.stringify(versions.slice(-30)), now, r.id);
+    return send(req, res, 200, { ok: true, id: r.id, msg: 'Rapport régénéré avec les données à jour (versions précédentes conservées).' }); }
+  if (b.action === 'validate') { if (locked) throw biz('Rapport déjà diffusé.'); db.prepare("UPDATE reports SET status='validé', validated=?, validated_by=? WHERE id=?").run(now, user.login, r.id); log('Rapport', r.id, 'validé par', user.login); return send(req, res, 200, { ok: true, status: 'validé' }); }
+  if (b.action === 'share') { if (r.status !== 'validé') throw biz('Validez le rapport avant de le partager : aucun brouillon n’est diffusé.');
+    const aud = reportAudience(r); const ids = (Array.isArray(b.recipients) ? b.recipients : []).map(Number); if (!ids.length) throw biz('Sélectionnez au moins un destinataire.');
+    const bad = ids.filter(i => !aud.primary.some(a => a.id === i)); if (bad.length) throw biz('Destinataire hors périmètre de ce rapport : partage refusé.');
+    const prim = aud.primary.filter(a => ids.includes(a.id)), all = prim.map(a => [a, 'destinataire']).concat(aud.hierarchy.filter(h => !ids.includes(h.id)).map(a => [a, 'hiérarchie']));
+    all.forEach(([a, role]) => db.prepare('INSERT OR IGNORE INTO report_reads(report_id,user_id,sent,role) VALUES(?,?,?,?)').run(r.id, a.id, now, role)); // dédupliqué par utilisateur
+    db.prepare("UPDATE reports SET status='partagé', shared=?, shared_by=?, recipients=? WHERE id=?").run(now, user.login, JSON.stringify(all.map(([a, role]) => ({ id: a.id, login: a.login, role }))), r.id);
+    systemExec('sysNotify', { to: [...new Set(all.map(([a]) => notifKeyOfAccount(a)))], title: 'Nouveau rapport BBL Energy (' + ({ daily: 'journalier', weekly: 'hebdomadaire', monthly: 'mensuel' }[r.type]) + ')', body: 'Rapport validé par le DCM — à consulter dans « Rapports reçus » (' + r.id + ')' });
+    log('Rapport', r.id, 'partagé par', user.login, 'à', all.length, 'destinataire(s)'); return send(req, res, 200, { ok: true, status: 'partagé', sent: all.length, anomalies: aud.anomalies }); }
+  throw biz('Action inconnue.');
+}
+/* planificateur : vérification chaque minute (08h00 Abidjan) ; relance automatique en cas d'échec ; alertes J+7 des dotations */
+if (process.env.REPORTS_DISABLED !== '1') {
+  setInterval(() => { runReports(Date.now()).catch(e => log('Planificateur rapports :', e.message)); }, 60e3).unref();
+  setTimeout(() => { runReports(Date.now()).catch(e => log('Planificateur rapports :', e.message)); }, 5e3).unref();
+}
+setInterval(() => { try { E.bindState(STATE); if ((STATE.vis && STATE.vis.dotations || []).some(d => d.status === 'en attente' && Date.now() - d.ts >= 7 * 864e5 && !d.alert7)) systemExec('visReminders', {}); } catch (e) { log('Rappels dotations :', e.message); } }, 15 * 60e3).unref();
+
 async function api(req, res, route, url) {
   const ip = clientIp(req);
-  if (route === 'health') return send(req, res, 200, { app: 'bbl', ok: true, version: E.ENGINE_VERSION });
+  if (route === 'health') return send(req, res, 200, { app: 'bbl', ok: true, version: E.ENGINE_VERSION, env: APP_ENV });
   if (req.method === 'POST' && req.headers['x-bbl'] !== '1') return err(req, res, 403, 'Requête refusée.'); // protection CSRF
   if (route === 'login' && req.method === 'POST') {
     const b = await readBody(req, 10e3); const login = String(b.login || '').trim().toLowerCase();
@@ -241,23 +437,34 @@ async function api(req, res, route, url) {
   if (route === 'state') { const since = +url.searchParams.get('since'); if (since && since === VERSION) { res.writeHead(204, SEC); return res.end(); } return send(req, res, 200, viewJSON(user)); }
   if (route === 'cmd' && req.method === 'POST') {
     const b = await readBody(req, 6e6); const cmd = String(b.cmd || ''); const payload = b.payload && typeof b.payload === 'object' ? b.payload : {};
-    let photoId = null;
+    const stored = [];
     try {
-      if (payload.photoData) { photoId = storePhoto(payload.photoData, user); payload.photoId = photoId; delete payload.photoData; }
+      // les preuves photo ne sont reconnues que si le serveur a réellement reçu l'image (aucun indicateur « photo: true » n'est cru sur parole)
+      delete payload.photoId; delete payload.depPhotoId; if (cmd === 'visitFinish') { payload.photo = false; payload.depPhoto = false; }
+      if (payload.photoData) { payload.photoId = storePhoto(payload.photoData, user); stored.push(payload.photoId); delete payload.photoData; if (cmd === 'visitFinish') payload.photo = true; }
+      if (payload.depPhotoData) { payload.depPhotoId = storePhoto(payload.depPhotoData, user); stored.push(payload.depPhotoId); delete payload.depPhotoData; }
       const result = execute(user, cmd, payload, ip);
+      if (result && result.dup) stored.forEach(id => db.prepare('DELETE FROM photos WHERE id=?').run(id));
       return send(req, res, 200, '{"result":' + JSON.stringify(result) + ',' + viewJSON(user).slice(1));
     } catch (e) {
-      if (photoId) db.prepare('DELETE FROM photos WHERE id=?').run(photoId);
+      stored.forEach(id => db.prepare('DELETE FROM photos WHERE id=?').run(id));
       logFailure(user, cmd, scrub(payload), e.message, ip);
       if (e.biz) return err(req, res, 400, e.message);
       log('ERREUR', cmd, e.stack); return err(req, res, 500, 'Erreur technique : l’opération a été annulée, aucune donnée n’a été modifiée.');
     }
   }
-  if (route.startsWith('photo/')) { const p = db.prepare('SELECT mime, data FROM photos WHERE id=?').get(route.slice(6)); if (!p) return err(req, res, 404, 'Photo introuvable.');
+  if (route === 'portfolios' || route.startsWith('portfolios/')) return portfolioApi(req, res, user, route === 'portfolios' ? '' : decodeURIComponent(route.slice(11)), ip);
+  if (route.startsWith('export/')) return exportApi(req, res, user, decodeURIComponent(route.slice(7)), ip);
+  if (route === 'reports' || route.startsWith('reports/')) return await reportsApi(req, res, user, route === 'reports' ? '' : route.slice(8), ip);
+  if (route === 'admin/reminders' && req.method === 'POST') { if (user.role !== 'manager') return err(req, res, 403, 'Réservé au DCM.'); const r = systemExec('visReminders', {}); return send(req, res, 200, Object.assign({ alerts: r.alerts }, JSON.parse(viewJSON(user)))); }
+  if (route.startsWith('photo/')) { const pid = route.slice(6); if (!/^[0-9a-f]{24}$/.test(pid)) return err(req, res, 404, 'Photo introuvable.');
+    // droits sur les photos (15.02, 21.14) : la photo doit figurer dans les données que le serveur autorise pour ce profil
+    if (user.role !== 'manager' && viewJSON(user).indexOf('"' + pid + '"') < 0) { denied(user, 'photo/' + pid, ip, 'hors périmètre'); return err(req, res, 403, 'Photo hors de votre périmètre.'); }
+    const p = db.prepare('SELECT mime, data FROM photos WHERE id=?').get(pid); if (!p) return err(req, res, 404, 'Photo introuvable.');
     return send(req, res, 200, Buffer.from(p.data), p.mime, { 'Cache-Control': 'private, max-age=86400' }); }
   /* ----- administration : manager uniquement ----- */
   if (route.startsWith('admin/')) {
-    if (user.role !== 'manager') return err(req, res, 403, 'Réservé au manager BBL.');
+    if (user.role !== 'manager') { denied(user, route + ' (' + req.method + ')', ip, 'administration réservée au DCM'); return err(req, res, 403, 'Réservé au manager BBL.'); }
     const sub = route.slice(6);
     if (sub === 'users' && req.method === 'GET') return send(req, res, 200, { users: usersList() });
     if (sub === 'users' && req.method === 'POST') {
@@ -266,20 +473,27 @@ async function api(req, res, route, url) {
         if (!refExists(b.role, b.ref)) throw biz('Périmètre invalide pour ce profil.');
         const u = createUser(b.login, b.display || refLabel(b.role, b.ref), b.role, b.ref);
         if (b.role === 'pdv') execute(user, 'pdvConnect', { pdv: b.ref, on: true }, ip);
-        log('Compte créé', u.login, b.role, b.ref, 'par', user.login);
+        habLog(user, 'Compte créé ' + u.login + ' : profil ' + b.role + ', périmètre ' + b.ref + ' (' + refLabel(b.role, b.ref) + ')', ip);
         extra = { created: { login: u.login, display: b.display || refLabel(b.role, b.ref) }, password: u.password };
       } else if (b.action === 'reset') {
         const t = db.prepare('SELECT * FROM users WHERE id=?').get(+b.id); if (!t) throw biz('Compte introuvable.'); if (t.id === user.id) throw biz('Utilisez « Changer mon mot de passe ».');
-        const pw = newPassword(); setPassword(t.id, pw, true); db.prepare('DELETE FROM sessions WHERE user_id=?').run(t.id); log('Mot de passe réinitialisé', t.login, 'par', user.login); extra = { password: pw };
+        const pw = newPassword(); setPassword(t.id, pw, true); db.prepare('DELETE FROM sessions WHERE user_id=?').run(t.id); habLog(user, 'Mot de passe réinitialisé : ' + t.login + ' (sessions fermées)', ip); extra = { password: pw };
       } else if (b.action === 'toggle') {
         const t = db.prepare('SELECT * FROM users WHERE id=?').get(+b.id); if (!t) throw biz('Compte introuvable.'); if (t.id === user.id) throw biz('Vous ne pouvez pas désactiver votre propre compte.');
         db.prepare('UPDATE users SET active=? WHERE id=?').run(t.active ? 0 : 1, t.id); if (t.active) db.prepare('DELETE FROM sessions WHERE user_id=?').run(t.id);
         if (t.role === 'pdv') execute(user, 'pdvConnect', { pdv: t.ref, on: !t.active }, ip);
-        log('Compte', t.login, t.active ? 'désactivé' : 'activé', 'par', user.login);
+        habLog(user, 'Compte ' + t.login + ' ' + (t.active ? 'désactivé (sessions fermées)' : 'réactivé'), ip);
+      } else if (b.action === 'update') { // changement de profil ou de périmètre d'un compte : DCM uniquement, jamais sur son propre compte, effet immédiat
+        const t = db.prepare('SELECT * FROM users WHERE id=?').get(+b.id); if (!t) throw biz('Compte introuvable.'); if (t.id === user.id) throw biz('Vous ne pouvez pas modifier votre propre profil.');
+        if (!ROLES.includes(b.role) || !refExists(b.role, String(b.ref))) throw biz('Profil ou périmètre invalide.');
+        db.prepare('UPDATE users SET role=?, ref=? WHERE id=?').run(b.role, String(b.ref), t.id);
+        habLog(user, 'Compte ' + t.login + ' : profil ' + t.role + ' / ' + t.ref + ' → ' + b.role + ' / ' + b.ref + ' (appliqué immédiatement, sessions ouvertes comprises)', ip);
       } else throw biz('Action inconnue.');
       return send(req, res, 200, Object.assign({ users: usersList() }, extra, JSON.parse(viewJSON(user))));
     }
-    if (sub === 'info') return send(req, res, 200, { db: DB_FILE, v: VERSION, commands: db.prepare('SELECT COUNT(*) n FROM commands').get().n, autoHours: BACKUP_HOURS, keep: BACKUP_KEEP,
+    if (sub === 'backup-db') { const name = dbBackup('manuelle'); log('Copie intégrale manuelle', name, 'par', user.login); const buf = fs.readFileSync(path.join(BK_DIR, name));
+      res.writeHead(200, Object.assign({ 'Content-Type': 'application/octet-stream', 'Content-Length': buf.length, 'Cache-Control': 'no-store', 'Content-Disposition': 'attachment; filename="' + name + '"' }, SEC)); return res.end(buf); }
+    if (sub === 'info') return send(req, res, 200, { db: DB_FILE, dbBackups: fs.readdirSync(BK_DIR).filter(f => /^bbl-complet-.*\.db$/.test(f)).sort().reverse().slice(0, 10), v: VERSION, commands: db.prepare('SELECT COUNT(*) n FROM commands').get().n, autoHours: BACKUP_HOURS, keep: BACKUP_KEEP,
       snapshots: db.prepare('SELECT version, ts, reason, length(data) size FROM snapshots ORDER BY version DESC LIMIT 20').all(),
       history: db.prepare('SELECT version, ts, login, cmd, ok, error, ip FROM commands ORDER BY id DESC LIMIT 40').all().map(h => Object.assign(h, { ok: !!h.ok })) });
     if (sub === 'backup') { const name = fileBackup('manuelle'); log('Sauvegarde manuelle', name, 'par', user.login);
@@ -316,6 +530,6 @@ server.on('error', e => {
   else console.error('Démarrage impossible : ' + e.message);
   try { db.close(); } catch (x) { } process.exit(1);
 });
-server.listen(PORT, HOST, () => { startupBackup(); log(`BBL Energy — serveur démarré sur http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT} · base ${DB_FILE} · version des données ${VERSION}${STATE.demo ? ' · DONNÉES DE DÉMONSTRATION' : ''}`); });
+server.listen(PORT, HOST, () => { startupBackup(); log(`BBL Energy — serveur démarré sur http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT} · base ${DB_FILE} · version des données ${VERSION}${STATE.demo ? ' · DONNÉES DE DÉMONSTRATION' : ''} · environnement ${APP_ENV.toUpperCase()}`); });
 const stop = () => { log('Arrêt du serveur…'); try { fileBackup('arret'); } catch (e) { } server.close(); db.close(); process.exit(0); };
 process.on('SIGINT', stop); process.on('SIGTERM', stop);

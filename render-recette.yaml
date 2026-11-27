@@ -1,0 +1,39 @@
+# Environnement de RECETTE BBL Energy (Render « Blueprint »)
+# Service SÉPARÉ de la production : autre nom, autre disque, autre adresse. Il ne lit ni n'écrit jamais la base de production.
+# Création : Render → New → Blueprint → choisir le dépôt → « Blueprint path » : render-recette.yaml
+# Bandeau rouge « RECETTE » affiché sur l'écran de connexion et en haut de l'application.
+services:
+  - type: web
+    name: bbl-energy-recette
+    runtime: node
+    plan: starter            # un disque est nécessaire pour tester les redémarrages et les sauvegardes (l'offre gratuite n'en a pas)
+    region: frankfurt
+    branch: recette          # branche dédiée à la recette : la production (main) n'est jamais déployée par un envoi sur cette branche
+    buildCommand: node build.js
+    startCommand: node server/server.js --auto-init
+    healthCheckPath: /api/health
+    disk:
+      name: bbl-data-recette
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: NODE_NO_WARNINGS
+        value: "1"
+      - key: APP_ENV
+        value: recette
+      - key: AUTO_INIT_DEMO
+        value: "1"           # premier démarrage : données FICTIVES de démonstration (ignoré hors recette)
+      - key: DATA_DIR
+        value: /var/data
+      - key: TRUST_PROXY
+        value: "1"
+      - key: FORCE_SECURE_COOKIE
+        value: "1"
+      - key: ADMIN_LOGIN
+        value: admin
+      - key: ADMIN_PASSWORD
+        sync: false          # mot de passe du compte DCM de recette (10 caractères minimum), différent de celui de production
+      - key: REPORT_TEST_CLOCK
+        value: "1"           # permet au DCM de recette de simuler la génération des rapports à 08h00 (refusé hors DCM)

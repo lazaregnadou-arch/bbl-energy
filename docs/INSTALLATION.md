@@ -39,11 +39,14 @@ node server/server.js --init --demo            # base de démonstration (+ compt
 node server/server.js --init --admin dg.bbl    # base de production vide, compte manager « dg.bbl »
 node server/server.js                          # démarrage
 node server/server.js --reset-password koffi   # nouveau mot de passe provisoire (compte oublié ou bloqué)
-npm test                                       # 24 tests automatisés (règles de gestion + serveur)
+npm test                                       # 68 tests automatisés (règles de gestion, V7.0 détaillée, serveur)
 ```
 
+Hébergement Render : voir `docs/DEPLOIEMENT_RENDER.md`. Sauvegardes : `docs/SAUVEGARDE_RESTAURATION.md`.
+
 Variables d'environnement : `PORT` (8080), `HOST` (0.0.0.0), `DATA_DIR` (./data), `SESSION_HOURS` (12),
-`BACKUP_HOURS` (6), `BACKUP_KEEP` (30), `TRUST_PROXY=1` (derrière un proxy HTTPS), `FORCE_SECURE_COOKIE=1`.
+`BACKUP_HOURS` (6), `BACKUP_KEEP` (30), `DB_BACKUP_KEEP` (7 copies intégrales), `TRUST_PROXY=1` (derrière un proxy HTTPS), `FORCE_SECURE_COOKIE=1`,
+`REPORT_HOUR` (8, heure UTC = heure d'Abidjan), `AI_PROVIDER` / `AI_API_KEY` / `AI_MODEL` (reformulation IA facultative, après validation du DCM).
 
 ## 4. Mise en production (accès par téléphone, HTTPS)
 
