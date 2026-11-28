@@ -42,6 +42,9 @@ fs.mkdirSync(DATA_DIR, { recursive: true });
 const isNew = !fs.existsSync(DB_FILE);
 const AUTO_INIT = isNew && !flag('--init') && (flag('--auto-init') || process.env.AUTO_INIT === '1');
 const APP_ENV = process.env.APP_ENV === 'recette' ? 'recette' : 'production'; // « recette » : bandeau visible et données fictives possibles au 1er démarrage
+// stockage temporaire : déclaré (STORAGE_MODE=temporaire, recette sur l'offre gratuite) ou constaté (hébergeur sans DATA_DIR) ; données effacées au redémarrage
+const EPHEMERAL = process.env.STORAGE_MODE === 'temporaire' || (!!process.env.RENDER && !process.env.DATA_DIR);
+if (process.env.STORAGE_MODE === 'temporaire' && APP_ENV === 'production' && process.env.ALLOW_EPHEMERAL_STORAGE !== '1') { console.error('Démarrage refusé : stockage temporaire déclaré en production. Utilisez un disque persistant (DATA_DIR=/var/data).'); process.exit(1); }
 /* Garde-fou stockage : sur Render (variable RENDER fournie par l'hébergeur), la production refuse de démarrer sans DATA_DIR,
    car la base, les photos et les sauvegardes seraient écrites dans un dossier temporaire effacé à chaque redémarrage. */
 if (process.env.RENDER && APP_ENV === 'production' && !process.env.DATA_DIR && process.env.ALLOW_EPHEMERAL_STORAGE !== '1') {
@@ -167,6 +170,16 @@ if (AUTO_INIT) {
   const login = (process.env.ADMIN_LOGIN || 'admin').trim().toLowerCase(); const u = createUser(login, 'Manager BBL', 'manager', 'mgr1');
   const kind = demoSeed ? 'Base de RECETTE (données fictives)' : 'Base de production';
   setPassword(u.id, process.env.ADMIN_PASSWORD, false); log(kind + ' créée. Compte manager « ' + login + ' » avec le mot de passe défini dans ADMIN_PASSWORD.');
+  // RECETTE uniquement (stockage temporaire de l'offre gratuite) : comptes de test recréés à chaque démarrage, avec un mot de passe
+  // commun défini dans RECETTE_TEST_PASSWORD (jamais écrit dans les journaux), pour retrouver la recette utilisable après une mise en veille.
+  if (demoSeed && String(process.env.RECETTE_TEST_PASSWORD || '').length >= 10) {
+    const made = [];
+    [['koffi', 'Koffi N’Guessan', 'commercial', 'com1'], ['awa', 'Awa Traoré', 'commercial', 'com2'], ['adjame', 'Dépôt Adjamé Plus', 'distributeur', 'd1'], ['gbeke', 'Gbêkê Distribution', 'distributeur', 'd2'],
+      ['ivoireboissons', 'Réseau Ivoire Boissons', 'partenaire', 'p1'], ['serge', 'Serge Kouadio', 'cdi', 'ci1'], ['directeur', 'Directeur Général', 'dg', 'dg1'], ['daf.bbl', 'Directeur Administratif et Financier', 'daf', 'daf1'],
+      ['communication', 'Responsable Communication', 'rcom', 'rcom1'], ['gest.senior', 'Gestionnaire Senior', 'gsenior', 'gs1'], ['gest.abidjan', 'Gestionnaire Abidjan', 'gest', 'g1'], ['gest.interieur', 'Gestionnaire Intérieur', 'gest', 'g2']]
+      .forEach(([l, disp, r, ref]) => { if (l !== login && refExists(r, ref)) { const t = createUser(l, disp, r, ref); setPassword(t.id, process.env.RECETTE_TEST_PASSWORD, false); made.push(l); } });
+    log('Comptes de test de RECETTE créés (mot de passe commun défini dans RECETTE_TEST_PASSWORD) : ' + made.join(', '));
+  }
 }
 if (flag('--reset-password')) { const l = opt('--reset-password'); const u = db.prepare('SELECT id FROM users WHERE login=?').get(l); if (!u) { console.error('Compte introuvable'); process.exit(1); }
   const pw = newPassword(); setPassword(u.id, pw, true); db.prepare('DELETE FROM sessions WHERE user_id=?').run(u.id); db.prepare('UPDATE users SET active=1 WHERE id=?').run(u.id); console.log('Nouveau mot de passe provisoire pour ' + l + ' : ' + pw); process.exit(0); }
@@ -415,7 +428,7 @@ setInterval(() => { try { E.bindState(STATE); if ((STATE.vis && STATE.vis.dotati
 
 async function api(req, res, route, url) {
   const ip = clientIp(req);
-  if (route === 'health') return send(req, res, 200, { app: 'bbl', ok: true, version: E.ENGINE_VERSION, env: APP_ENV });
+  if (route === 'health') return send(req, res, 200, { app: 'bbl', ok: true, version: E.ENGINE_VERSION, env: APP_ENV, storage: EPHEMERAL ? 'temporaire' : 'persistant' });
   if (req.method === 'POST' && req.headers['x-bbl'] !== '1') return err(req, res, 403, 'Requête refusée.'); // protection CSRF
   if (route === 'login' && req.method === 'POST') {
     const b = await readBody(req, 10e3); const login = String(b.login || '').trim().toLowerCase();

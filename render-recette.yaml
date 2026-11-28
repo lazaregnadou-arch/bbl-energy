@@ -1,33 +1,40 @@
-# Environnement de RECETTE BBL Energy (Render « Blueprint »)
-# Service SÉPARÉ de la production : autre nom, autre disque, autre adresse. Il ne lit ni n'écrit jamais la base de production.
-# Création : Render → New → Blueprint → choisir le dépôt → « Blueprint path » : render-recette.yaml
-# Bandeau rouge « RECETTE » affiché sur l'écran de connexion et en haut de l'application.
+# Environnement de RECETTE BBL Energy — OFFRE GRATUITE Render (première phase de tests, sans frais)
+# Service SÉPARÉ de la production : autre nom, autre adresse, sa propre base SQLite locale. Il ne peut pas lire ni écrire
+# la base de production (chaque service Render a son propre système de fichiers ; aucune base réseau partagée).
+# Données EXCLUSIVEMENT fictives, recréées automatiquement à chaque démarrage.
+#
+# Limites de l'offre gratuite (voir docs/RECETTE.md, § B) :
+#  - pas de disque persistant : TOUT est effacé à chaque mise en veille (après environ 15 minutes sans visite), redémarrage ou déploiement ;
+#  - mise en veille : la première ouverture après une pause prend environ une minute ; les rapports de 08h00 ne partent pas si le service dort ;
+#  - quota mensuel d'heures gratuites partagé par les services gratuits du compte.
+# Bandeau « RECETTE · TEMPORAIRE » affiché sur l'écran de connexion et en haut de l'application.
+#
+# Phase payante ultérieure (tests de persistance et de sauvegardes) : remplacer « plan: free » par « plan: starter »,
+# ajouter le bloc « disk » (name: bbl-data-recette, mountPath: /var/data, sizeGB: 1) et la variable DATA_DIR=/var/data.
 services:
   - type: web
     name: bbl-energy-recette
     runtime: node
-    plan: starter            # un disque est nécessaire pour tester les redémarrages et les sauvegardes (l'offre gratuite n'en a pas)
+    plan: free               # offre gratuite : aucun disque, aucune ressource payante
     region: frankfurt
-    branch: recette          # branche dédiée à la recette : la production (main) n'est jamais déployée par un envoi sur cette branche
+    branch: recette          # branche dédiée à la recette : un envoi sur cette branche ne déploie jamais la production (main)
     autoDeployTrigger: commit  # chaque envoi sur la branche « recette » redéploie la recette (et elle seule)
     buildCommand: node build.js
     startCommand: node server/server.js --auto-init
     healthCheckPath: /api/health
-    disk:
-      name: bbl-data-recette
-      mountPath: /var/data
-      sizeGB: 1
     envVars:
       - key: NODE_VERSION
         value: "24"
       - key: NODE_NO_WARNINGS
         value: "1"
       - key: APP_ENV
-        value: recette
+        value: recette       # obligatoire : active le bandeau RECETTE et autorise les données fictives
       - key: AUTO_INIT_DEMO
-        value: "1"           # premier démarrage : données FICTIVES de démonstration (ignoré hors recette)
+        value: "1"           # à chaque démarrage sur une base vide : données FICTIVES de démonstration (ignoré hors recette)
       - key: DATA_DIR
-        value: /var/data
+        value: /tmp/bbl-recette  # dossier TEMPORAIRE (effacé à chaque redémarrage) : jamais un disque, jamais la production
+      - key: STORAGE_MODE
+        value: temporaire    # affiche « RECETTE · TEMPORAIRE » ; refusé si APP_ENV n'est pas « recette »
       - key: TRUST_PROXY
         value: "1"
       - key: FORCE_SECURE_COOKIE
@@ -36,5 +43,7 @@ services:
         value: admin
       - key: ADMIN_PASSWORD
         sync: false          # mot de passe du compte DCM de recette (10 caractères minimum), différent de celui de production
+      - key: RECETTE_TEST_PASSWORD
+        sync: false          # mot de passe commun des comptes de test recréés à chaque démarrage (10 caractères minimum)
       - key: REPORT_TEST_CLOCK
         value: "1"           # permet au DCM de recette de simuler la génération des rapports à 08h00 (refusé hors DCM)

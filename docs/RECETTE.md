@@ -1,9 +1,13 @@
 # BBL Energy — Environnement de recette et cahier de recette
 
 La **recette** est une copie séparée de l’application, réservée aux essais avant la mise en production.
-- Elle a son propre service Render (`bbl-energy-recette`), son propre disque, sa propre adresse et son propre mot de passe administrateur.
-- Elle suit sa propre branche Git (`recette`). Elle ne lit ni ne modifie jamais la production.
-- On la reconnaît au bandeau rouge **RECETTE**, affiché sur l’écran de connexion et en haut de chaque écran ; le titre de l’onglet commence par « RECETTE ».
+- Elle a son propre service Render (`bbl-energy-recette`), sa propre adresse, sa propre base et son propre mot de passe administrateur.
+- Elle suit sa propre branche Git (`recette`).
+- Elle ne contient que des **données fictives**. Elle ne peut ni lire ni modifier la base de production : chaque service Render a ses propres fichiers, et il n’existe aucune base réseau partagée.
+- On la reconnaît au bandeau rouge **RECETTE · TEMPORAIRE**, affiché sur l’écran de connexion et en haut de chaque écran ; le titre de l’onglet commence par « RECETTE ».
+
+**Phase 1 (actuelle) : recette entièrement gratuite** (offre *Free* de Render, sans carte bancaire), décrite au § B.
+La phase 2, payante, pour les tests de persistance et de sauvegardes, est décrite au § G.
 
 Les étapes marquées 🔐 demandent **vos** identifiants (GitHub, Render) : vous seul les réalisez. Rien n’est publié ni déployé sans votre décision.
 
@@ -13,33 +17,30 @@ Les étapes marquées 🔐 demandent **vos** identifiants (GitHub, Render) : vou
 
 | Branche | Service Render | Déploiement | Contenu |
 |---|---|---|---|
-| `recette` | `bbl-energy-recette` (à créer) | **automatique** à chaque envoi sur `recette` | version à tester |
+| `recette` | `bbl-energy-recette` (à créer, offre gratuite) | **automatique** à chaque envoi sur `recette` | version à tester |
 | `main` | `bbl-energy` (production existante) | **manuel uniquement** (Auto-Deploy à désactiver, voir `DEPLOIEMENT_RENDER.md` § 3) | version validée |
 
 Circuit : modification → envoi sur `recette` → essais → validation du DCM → même version envoyée sur `main` → déploiement manuel de la production.
-Au 28/11/2026, les deux branches locales pointent sur le **même commit** : la version à tester est celle qui sera mise en production.
 
-## B. Créer le service de recette, indépendant de la production (environ 20 minutes)
+## B. Phase 1 : créer la recette GRATUITE (environ 15 minutes)
+
+### B0. Limites de l’offre gratuite (à connaître avant de tester)
+| Limite | Conséquence pour la recette |
+|---|---|
+| **Pas de disque persistant** | La base est dans un dossier temporaire (`/tmp/bbl-recette`). **Toutes les saisies** (visites, photos, dotations, comptes créés à la main, rapports) **sont effacées** à chaque mise en veille, redémarrage ou déploiement. |
+| **Mise en veille** après environ 15 minutes sans visite | La première ouverture ensuite prend environ une minute. L’application repart alors **à zéro** avec des données fictives neuves et les comptes de test recréés automatiquement. |
+| Rapports planifiés de 08h00 | Ne partent pas si le service dort à 08h00. Pour tester les rapports, utilisez le bouton « Recette : simuler la génération » (DCM → Rapports IA). |
+| Quota mensuel d’heures gratuites | Partagé entre les services gratuits du compte ; le service s’arrête si le quota est épuisé. |
+| Tests de persistance et de sauvegardes | **Impossibles** en phase 1 (tests D1 et D2 du cahier) : à faire en phase 2 (§ G). |
+
+Conseil : faites chaque scénario de test **d’une traite** (sans pause de plus de 15 minutes), et notez les résultats au fur et à mesure.
 
 ### B1. Prérequis
-1. 🔐 **Désactiver l’Auto-Deploy de la production** (`DEPLOIEMENT_RENDER.md`, § 3, étape 1). C’est une précaution, même si la recette n’utilise pas `main`.
-2. 🔐 **Publier uniquement la branche `recette`** sur GitHub : GitHub Desktop → branche `recette` → *Publish branch* (commande exacte : `DEPLOIEMENT_RENDER.md`, § 7). Ne publiez pas encore `main`.
+1. La branche `recette` est publiée sur GitHub (fait le 28/11/2026 ; la version gratuite sera envoyée sur cette branche après votre autorisation).
+2. 🔐 Recommandé avant tout autre envoi : **désactiver l’Auto-Deploy de la production** (`DEPLOIEMENT_RENDER.md`, § 3, étape 1).
 
-### B2. Méthode recommandée : Blueprint
-1. 🔐 <https://dashboard.render.com> → **New → Blueprint**.
-2. Choisir votre dépôt privé `bbl-energy`, branche **`recette`**.
-3. **Blueprint Path** : `render-recette.yaml` (et non `render.yaml`, qui décrit la production).
-4. Render affiche le service à créer : vérifier
-   - le nom `bbl-energy-recette` ;
-   - l’offre *Starter* ;
-   - le disque `bbl-data-recette` de 1 Go sur `/var/data` ;
-   - la branche `recette`.
-   Il ne doit proposer **aucune** modification du service `bbl-energy`.
-5. Saisir `ADMIN_PASSWORD` : **différent** de celui de la production, 10 caractères minimum, conservé dans un endroit sûr.
-6. Relire le coût affiché (offre Starter + disque, environ 7,25 USD par mois), puis *Apply*.
-
-### B3. Méthode manuelle (si vous préférez ne pas utiliser de Blueprint)
-🔐 **New → Web Service** → votre dépôt privé `bbl-energy`, puis saisir exactement :
+### B2. Méthode recommandée : création manuelle (garantie sans moyen de paiement)
+🔐 <https://dashboard.render.com> → **New → Web Service** → votre dépôt privé `bbl-energy`, puis saisir exactement :
 
 | Champ | Valeur |
 |---|---|
@@ -49,51 +50,73 @@ Au 28/11/2026, les deux branches locales pointent sur le **même commit** : la v
 | Runtime | Node |
 | Build Command | `node build.js` |
 | Start Command | `node server/server.js --auto-init` |
-| Instance Type | Starter |
-| Health Check Path | `/api/health` |
+| Instance Type | **Free** |
+| Health Check Path | `/api/health` (section *Advanced*) |
 | Auto-Deploy | On Commit |
-| Disk | Name `bbl-data-recette`, Mount Path `/var/data`, Size 1 Go |
-| Variables | `NODE_VERSION=24`, `NODE_NO_WARNINGS=1`, `APP_ENV=recette`, `AUTO_INIT_DEMO=1`, `DATA_DIR=/var/data`, `TRUST_PROXY=1`, `FORCE_SECURE_COOKIE=1`, `ADMIN_LOGIN=admin`, `ADMIN_PASSWORD=<mot de passe de recette>`, `REPORT_TEST_CLOCK=1` |
+| Disk | **aucun** (ne rien ajouter) |
+
+Variables d’environnement (*Environment Variables*) :
+
+| Clé | Valeur |
+|---|---|
+| `NODE_VERSION` | `24` |
+| `NODE_NO_WARNINGS` | `1` |
+| `APP_ENV` | `recette` |
+| `AUTO_INIT_DEMO` | `1` |
+| `DATA_DIR` | `/tmp/bbl-recette` |
+| `STORAGE_MODE` | `temporaire` |
+| `TRUST_PROXY` | `1` |
+| `FORCE_SECURE_COOKIE` | `1` |
+| `ADMIN_LOGIN` | `admin` |
+| `ADMIN_PASSWORD` | mot de passe du DCM de recette, 10 caractères minimum, **différent** de la production |
+| `RECETTE_TEST_PASSWORD` | mot de passe commun des comptes de test, 10 caractères minimum, différent des deux autres |
+| `REPORT_TEST_CLOCK` | `1` |
+
+Enfin, cliquer **Deploy Web Service**. Si Render demande une carte bancaire, vérifiez que *Instance Type* est bien **Free** et qu’aucun disque n’est ajouté.
+
+### B3. Variante : Blueprint
+**New → Blueprint** → dépôt `bbl-energy`, branche **`recette`**, *Blueprint Path* : `render-recette.yaml` (offre `free`, aucun disque) → saisir `ADMIN_PASSWORD` et `RECETTE_TEST_PASSWORD` → vérifier qu’aucun coût n’est affiché et qu’aucune modification du service `bbl-energy` n’est proposée → *Apply*.
+Si Render réclame un moyen de paiement pour un Blueprint, utilisez la méthode B2.
 
 ### B4. Contrôle d’indépendance (à cocher)
 - ☐ Le service s’appelle `bbl-energy-recette` ; son adresse est différente de `bbl-energy.onrender.com`.
 - ☐ Il suit la branche **`recette`**, pas `main`.
-- ☐ Il a **son propre disque** (`bbl-data-recette`). Un disque Render n’est jamais partagé entre deux services.
-- ☐ `APP_ENV=recette` est présent ; aucun groupe de variables n’est partagé avec la production.
-- ☐ Son `ADMIN_PASSWORD` est différent de celui de la production.
+- ☐ Offre **Free**, aucun disque ; `DATA_DIR` vaut `/tmp/bbl-recette`.
+- ☐ `APP_ENV=recette` et `STORAGE_MODE=temporaire` sont présents ; aucun groupe de variables n’est partagé avec la production.
+- ☐ Ses mots de passe sont différents de ceux de la production.
 - ☐ Le service `bbl-energy` (production) n’a pas été modifié.
 
-### B5. Premier démarrage
-1. **Logs** : la ligne `Base de RECETTE (données fictives) créée` doit apparaître, puis `serveur démarré … environnement RECETTE`.
-2. Ouvrir `https://bbl-energy-recette.onrender.com` : le bandeau rouge **RECETTE** doit s’afficher. Se connecter avec `admin` et le mot de passe de l’étape B2.5.
-3. Les données sont **fictives** : 6 structures, 88 PDV, 2 portefeuilles, des ventes et des supports de visibilité.
+### B5. Premier démarrage et vérification
+1. **Logs** : vérifier les lignes `Base de RECETTE (données fictives) créée`, `Comptes de test de RECETTE créés`, puis `serveur démarré … environnement RECETTE`. Aucun mot de passe n’y figure.
+2. Ouvrir `https://bbl-energy-recette.onrender.com` : le bandeau **RECETTE · TEMPORAIRE** et l’avertissement « Stockage temporaire » doivent s’afficher.
+3. Se connecter avec `admin` et `ADMIN_PASSWORD`.
 
 > Garde-fous vérifiés par les tests automatisés :
-> - `AUTO_INIT_DEMO` n’a d’effet que si `APP_ENV=recette` : la production ne peut jamais recevoir de données fictives ;
+> - les données fictives et le stockage temporaire ne sont acceptés que si `APP_ENV=recette` ; en production, le démarrage est refusé ;
 > - sans `ADMIN_PASSWORD`, le premier démarrage est refusé ;
 > - en production sur Render, l’application refuse de démarrer sans disque (`DATA_DIR`).
 
-## C. Créer les comptes des testeurs
+## C. Comptes des testeurs (recréés automatiquement à chaque démarrage)
 
-DCM → **Paramètres → Comptes** → *Nouveau compte* : un compte par profil. Les périmètres existent déjà dans les données fictives.
+Tous ces comptes se connectent avec le mot de passe `RECETTE_TEST_PASSWORD`. Aucun changement de mot de passe n’est demandé : ce sont des comptes de test, effacés à chaque mise en veille.
 
-| Profil | Périmètre à choisir | Ce qu’il permet de tester |
+| Identifiant | Profil | Ce qu’il permet de tester |
 |---|---|---|
-| Directeur Général | Directeur Général | Vue nationale, notifications |
-| DAF | Directeur Administratif et Financier | Consultation finance |
-| Responsable Communication | Responsable Communication | Stock central, dotations, carte |
-| Gestionnaire Senior | Gestionnaire Senior | Consultation nationale |
-| Gestionnaire | Gestionnaire Abidjan · Abidjan (et un second sur Intérieur) | Isolation des portefeuilles |
-| Commercial BBL | Koffi N’Guessan | Visites, dotations, horaires |
-| Distributeur | Distributeur A — Dépôt Adjamé Plus | Visites de structure, affectation |
-| Partenaire | Partenaire A — Réseau Ivoire Boissons | Réseau, rapports reçus |
-| Commercial externe | Serge Kouadio · Dépôt Adjamé Plus | Activité individuelle |
+| `admin` (mot de passe `ADMIN_PASSWORD`) | DCM | Administration, validations, rapports IA |
+| `directeur` | Directeur Général | Vue nationale, notifications |
+| `daf.bbl` | DAF | Consultation finance |
+| `communication` | Responsable Communication | Stock central, dotations, carte |
+| `gest.senior` | Gestionnaire Senior | Consultation nationale |
+| `gest.abidjan`, `gest.interieur` | Gestionnaires | Isolation des portefeuilles |
+| `koffi`, `awa` | Commerciaux BBL | Visites, dotations, horaires |
+| `adjame`, `gbeke` | Distributeurs | Visites de structure, affectation |
+| `ivoireboissons` | Partenaire | Réseau, rapports reçus |
+| `serge` | Commercial externe | Activité individuelle |
 
-Le mot de passe provisoire s’affiche une seule fois : transmettez-le au testeur par un canal sûr.
+Ne communiquez `RECETTE_TEST_PASSWORD` qu’aux testeurs. Pour le changer : Render → Environment, puis redémarrage du service.
+## D. (Phase 2 uniquement, facultatif) Tester la migration sur une copie de la production
 
-## D. (Plus tard, facultatif) Tester la migration sur une copie de la production
-
-Sans objet aujourd’hui (aucune donnée réelle en production). Quand la production contiendra des données :
+Sans objet aujourd’hui (aucune donnée réelle en production) et **interdit en phase 1** : la recette gratuite doit rester exclusivement fictive. Quand la production contiendra des données :
 1. Production : DCM → Paramètres → Sauvegardes → **Télécharger une sauvegarde des données (JSON)**.
 2. Recette : DCM → Paramètres → Sauvegardes → **Restaurer depuis un fichier…**. Les données sont migrées automatiquement ; les comptes et les photos de production ne sont **pas** copiés.
 3. Vérifier que les chiffres sont identiques à ceux de la production, et que le contrôle d’intégrité affiche 0 incohérence.
@@ -176,8 +199,8 @@ Cochez chaque ligne. Notez tout écart (capture d’écran, heure, compte utilis
 
 | # | Test | Résultat attendu | OK |
 |---|---|---|---|
-| D1 | Créer une visite avec photo, puis 🔐 Render → *Manual Deploy → Restart service*, puis reconnexion | Visite **et photo** toujours présentes | ☐ |
-| D2 | Paramètres → Sauvegardes | Copie intégrale du jour listée ; téléchargement du fichier `.db` possible | ☐ |
+| D1 | **Phase 2 uniquement** : créer une visite avec photo, puis 🔐 Render → *Manual Deploy → Restart service*, puis reconnexion | Visite **et photo** toujours présentes (en phase 1 : tout est recréé à zéro, comportement attendu) | ☐ |
+| D2 | **Phase 2 uniquement** : Paramètres → Sauvegardes | Copie intégrale du jour listée ; téléchargement du fichier `.db` possible | ☐ |
 | D3 | Restaurer un point de restauration ancien, puis revenir au plus récent | Données conformes ; état précédent récupérable | ☐ |
 | D4 | Paramètres → Général → Contrôle d’intégrité | 0 incohérence | ☐ |
 | D5 | Non-régression : validation d’un mouvement, versement, commission (DCM) | Fonctionnent comme avant | ☐ |
@@ -191,4 +214,14 @@ Cochez chaque ligne. Notez tout écart (capture d’écran, heure, compte utilis
 - Ensuite, et seulement sur votre autorisation explicite :
   1. mise en conformité du service de production (`DEPLOIEMENT_RENDER.md`, § 3) ;
   2. publication de `main` et déploiement manuel (§ 4 et § 7).
-- 🔐 **Supprimer le service de recette** sur Render, avec son disque, dès qu’il n’est plus utile, surtout si des données de production y ont été copiées.
+- 🔐 **Supprimer le service de recette** sur Render dès qu’il n’est plus utile (en phase 2, avec son disque), surtout si des données de production y ont été copiées.
+
+## G. Phase 2 (payante) : persistance et sauvegardes
+
+Quand vous souhaitez tester les redémarrages et les sauvegardes (tests D1 et D2), passez la recette en offre payante :
+1. 🔐 Render → `bbl-energy-recette` → *Settings → Instance Type* : **Starter** (environ 7 USD par mois).
+2. *Disks → Add Disk* : nom `bbl-data-recette`, montage `/var/data`, 1 Go.
+3. *Environment* : remplacer `DATA_DIR` par `/var/data` et **supprimer** `STORAGE_MODE`.
+4. Pour un Blueprint : dans `render-recette.yaml`, `plan: starter`, bloc `disk` et `DATA_DIR=/var/data` (indiqué en tête du fichier).
+
+La base repart alors une dernière fois de données fictives, puis elle est conservée.
