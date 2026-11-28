@@ -1,70 +1,127 @@
-# BBL Energy — Installation et déploiement sur Render (V7.0 détaillée)
+# BBL Energy — Déploiement sur Render (production)
 
-Procédure écrite pour une personne non développeuse. Les étapes marquées 🔐 demandent **vos** identifiants : personne d’autre ne doit les saisir.
+Procédure écrite pour une personne non développeuse. Les étapes marquées 🔐 demandent **vos** identifiants (GitHub, Render) : personne d’autre ne doit les saisir.
+La recette (environnement d’essai séparé) est décrite dans `docs/RECETTE.md` : elle se fait **avant** toute mise à jour de la production.
 
-## 1. Ce qu’il faut savoir avant de commencer
+---
 
-- L’application est un seul service web Node.js. La base de données **SQLite** (comptes, ventes, stocks, visites, **photos**, rapports) et les sauvegardes sont écrites dans le dossier `DATA_DIR`.
-- Sur Render, ce dossier doit être un **disque persistant** (`/var/data`), sinon **tout est perdu au redémarrage**. Le fichier `render.yaml` le configure déjà (offre *Starter* + disque de 1 Go).
-- **N’utilisez pas l’offre gratuite** : pas de disque (perte des données) et mise en veille (les rapports de 08h00 ne partiraient pas).
-- Avec un disque, Render n’autorise qu’**une seule instance** et un redéploiement entraîne une interruption de quelques secondes : déployez de préférence en dehors des heures de terrain.
-- Le serveur n’utilise aucune bibliothèque externe (pas de `npm install`) : Node.js 24 suffit.
+## 1. Principes
 
-## 2. Vérifications déjà faites dans le projet
+- L’application est **un seul service web** Node.js 24, sans bibliothèque externe (aucun `npm install`).
+- La base **SQLite** contient tout : comptes, ventes, stocks, visites, **photos et preuves**, rapports IA, journal. Elle est écrite dans `DATA_DIR`, de même que les sauvegardes.
+- Sur Render, `DATA_DIR` doit être un **disque persistant** monté sur `/var/data`. Sans disque, tout est effacé à chaque redémarrage, déploiement ou mise en veille.
+- **Garde-fou** : sur Render, la production **refuse de démarrer** si `DATA_DIR` n’est pas défini. Elle affiche alors dans les journaux « Démarrage refusé : stockage non persistant ».
+- **Mot de passe administrateur obligatoire** : au tout premier démarrage sur un disque vide, `ADMIN_PASSWORD` (10 caractères minimum) doit être défini. Sinon le démarrage est refusé et aucune base n’est créée. Aucun mot de passe n’est jamais écrit dans les journaux.
+- Avec un disque, Render n’autorise qu’**une instance**. Un déploiement provoque une interruption de quelques secondes : déployez hors des heures de terrain.
+- **Branches Git** : `main` = production, déployée **à la main uniquement** ; `recette` = recette, déployée automatiquement à chaque envoi sur cette branche.
 
-| Point | État |
-|---|---|
-| Démarrage | `node server/server.js --auto-init` ; une base de production vide est créée **uniquement** si aucune base n’existe |
-| Contrôle de santé | `/api/health` (Render redémarre le service s’il ne répond plus) |
-| Variables d’environnement | `DATA_DIR=/var/data`, `TRUST_PROXY=1`, `FORCE_SECURE_COOKIE=1`, `ADMIN_PASSWORD` (demandé à la création, jamais écrit dans le code) |
-| Persistance | base `/var/data/bbl.db` (mode WAL) + photos dans la base + sauvegardes `/var/data/backups/` |
-| Migration V7.0 détaillée | automatique au premier démarrage de la nouvelle version : **copie intégrale préalable** (`backups/...-avant-migration-v7.1.json.gz`) + point de restauration ; ajouts uniquement, aucune donnée modifiée ni supprimée |
-| Sessions | cookie sécurisé HttpOnly, 12 h glissantes ; sessions conservées en base (un redémarrage ne déconnecte personne) |
-| Tâches planifiées | rapports IA à 08h00 heure de Côte d’Ivoire (= 08h00 UTC, heure du serveur Render) ; alertes J+7 des dotations toutes les 15 min ; sauvegardes toutes les 6 h ; copie intégrale quotidienne |
-| Journaux | onglet **Logs** de Render ; aucun mot de passe ni clé n’y est écrit (seul le mot de passe provisoire de premier démarrage apparaît si `ADMIN_PASSWORD` est vide — à éviter) |
-| Secrets | aucun secret dans le code ; clé IA éventuelle uniquement dans les variables Render |
+## 2. État constaté du service de production (lecture du 27/11/2026)
 
-## 3. Première installation (nouveau service)
+| Réglage | Actuel | Requis | Action |
+|---|---|---|---|
+| Nom / adresse | `bbl-energy` · `https://bbl-energy.onrender.com` | inchangé | — |
+| Mode de création | manuel (pas de Blueprint) | manuel | Les réglages se font **dans la page Render** ; `render.yaml` sert de référence |
+| Offre | **Free** | **Starter** | 🔐 à changer (§ 3, étape 2) |
+| Disque persistant | **aucun** | 1 Go sur `/var/data` | 🔐 à ajouter (§ 3, étape 3) |
+| `DATA_DIR` | **absent** | `/var/data` | 🔐 à ajouter (§ 3, étape 4) |
+| Déploiement automatique | **On Commit** | **Off** | 🔐 à désactiver **en premier** (§ 3, étape 1) |
+| Branche | `main` | `main` | ✅ |
+| Build / Start / Health | `node build.js` · `node server/server.js --auto-init` · `/api/health` | identiques | ✅ |
+| Région | Frankfurt | Frankfurt | ✅ |
+| Variables présentes | `ADMIN_LOGIN`, `ADMIN_PASSWORD`, `FORCE_SECURE_COOKIE`, `NODE_NO_WARNINGS`, `NODE_VERSION`, `TRUST_PROXY` | + `DATA_DIR`, `BACKUP_KEEP`, `DB_BACKUP_KEEP` | 🔐 § 3, étape 4 |
+| Version en ligne | `cf50b67` (V7 du 26/11) | V7.0 détaillée | après la recette (§ 4) |
 
-1. 🔐 Créer un dépôt **privé** GitHub et y déposer le dossier du projet (sans le dossier `data/`, déjà exclu par `.gitignore`).
-2. 🔐 Sur <https://dashboard.render.com> : **New → Blueprint**, choisir le dépôt. Render lit `render.yaml`.
-3. 🔐 Saisir `ADMIN_PASSWORD` (10 caractères minimum). Valider : le service, le disque et le certificat HTTPS sont créés.
-4. Ouvrir l’adresse `https://bbl-energy.onrender.com` (ou votre domaine), se connecter avec `admin` et ce mot de passe.
-5. DCM → **Paramètres → Comptes** : créer les comptes (DG, DAF, **Responsable Communication**, commerciaux, structures…). Chaque mot de passe provisoire est affiché une seule fois.
-6. DCM → **Visibilité → Catalogue** : créer les références de supports. Puis la Responsable Communication enregistre les **entrées au stock central**.
+Aucune donnée réelle n’a été saisie dans ce service (confirmé le 27/11/2026) : il n’y a rien à sauvegarder avant ces changements.
+La page *Settings* affiche une adresse secrète de déclenchement des déploiements (*Deploy Hook*) : ne la communiquez à personne. En cas de doute, cliquez sur *Regenerate hook*.
 
-## 4. Mise à jour d’un service existant (production) — à faire seulement après votre validation
+## 3. Mettre le service de production en conformité (🔐 vous, dans Render) — avant toute publication de `main`
+
+Dans <https://dashboard.render.com> → projet *My project* → service **bbl-energy**.
+
+1. **Settings → Auto-Deploy → Edit → Off → Save.** C’est indispensable avant de publier `main` : sinon, la publication déploierait immédiatement en production.
+2. **Settings → Instance Type (Compute Plan) → Starter.** Changement payant (environ 7 USD par mois) : relisez le montant affiché avant de confirmer.
+3. **Disks → Add Disk** :
+   - *Name* : `bbl-data` ;
+   - *Mount Path* : `/var/data` ;
+   - *Size* : `1` Go.
+4. **Environment → Add Environment Variable** :
+   - `DATA_DIR` = `/var/data` ;
+   - `BACKUP_KEEP` = `30` ;
+   - `DB_BACKUP_KEEP` = `7`.
+   - Vérifier aussi que `NODE_VERSION` vaut `24`, et que `ADMIN_PASSWORD` est défini avec **au moins 10 caractères**. Sinon, saisissez-en un nouveau, conservé dans un endroit sûr.
+5. Enregistrer. Render redémarre le service sur l’**ancienne version** (`cf50b67`), qui crée une base vide sur le disque. C’est normal, puisqu’aucune donnée n’existait.
+6. Vérifier dans **Logs** la ligne `Base de production créée`, puis la connexion avec `admin`.
+
+## 4. Mettre à jour la production avec la nouvelle version — après validation de la recette
 
 Avant :
-1. DCM → Paramètres → Sauvegardes → **Télécharger la copie intégrale de la base** (fichier `.db`, photos comprises) et **la sauvegarde des données (JSON)**. Conservez-les sur votre ordinateur.
-2. Noter le numéro du déploiement actuel dans Render (onglet **Events**) : il sert au retour arrière.
-3. Faire d’abord l’essai sur le **service de recette** : Blueprint `render-recette.yaml`, procédure et cahier de recette dans `docs/RECETTE.md`.
+1. Recette validée (cahier de `docs/RECETTE.md` entièrement coché, ou écarts acceptés par écrit par le DCM).
+2. DCM de production → Paramètres → Sauvegardes : télécharger la **copie intégrale de la base** (`.db`) et la **sauvegarde des données** (JSON).
+3. Noter le dernier déploiement réussi (Render → **Events**) : il sert au retour arrière.
 
-Déploiement :
-4. 🔐 Pousser la nouvelle version sur la branche reliée à Render (ou *Manual Deploy → Deploy latest commit*).
-5. Dans **Logs**, vérifier les lignes : `Migration des données vers le schéma 71 effectuée (sauvegarde préalable : …)` puis `serveur démarré`.
-6. Contrôles (5 minutes) : connexion DCM, un commercial, la Responsable Communication ; ouvrir Visibilité, Horaires, Rapports IA ; vérifier que les anciennes ventes et stocks sont présents.
+Publication et déploiement :
+4. 🔐 Publier la branche `main` sur GitHub (commande au § 7). Le déploiement automatique étant désactivé, rien ne part en production à ce moment-là.
+5. 🔐 Render → service `bbl-energy` → **Manual Deploy → Deploy latest commit**.
+6. Dans **Logs**, vérifier :
+   - `Migration des données vers le schéma 72 effectuée (sauvegarde préalable : …-avant-migration-schema72.json.gz)` (seulement si une base existait déjà) ;
+   - puis `serveur démarré … environnement PRODUCTION`.
+7. Contrôles (5 minutes) :
+   - connexion du DCM, d’un commercial, de la Responsable Communication et d’un gestionnaire ;
+   - ouvrir Visibilité, Horaires, Rapports IA ;
+   - Paramètres → Général : contrôle d’intégrité à 0 incohérence ;
+   - Paramètres → Sauvegardes : une copie intégrale du jour est présente.
 
-## 5. Retour à la version précédente (si quelque chose ne va pas)
+## 5. Retour à la version précédente
 
-1. Render → **Events** → déploiement précédent → **Rollback**. L’ancien code redémarre sur la **même base** : la migration n’ayant fait qu’ajouter des informations, l’ancienne version les ignore et continue de fonctionner.
-2. Si des données devaient être remises dans l’état d’avant la mise à jour : DCM → Paramètres → Sauvegardes → point de restauration « **Avant migration V7.0 détaillée** » → Restaurer (l’état courant est lui-même conservé).
-3. En dernier recours : restaurer la copie intégrale `.db` téléchargée à l’étape 4.1 (voir `SAUVEGARDE_RESTAURATION.md`, § 4).
+1. Render → **Events** → déploiement précédent → **Rollback**. L’ancienne version redémarre sur la **même base** : la migration n’ayant fait qu’ajouter des informations, elle continue de fonctionner.
+2. Pour remettre les données dans l’état d’avant la mise à jour : Paramètres → Sauvegardes → point de restauration « **Avant migration des données (schéma 72)** » → Restaurer. L’état courant reste lui-même récupérable.
+3. En dernier recours : restaurer la copie intégrale `.db` téléchargée à l’étape 4.2 (`docs/SAUVEGARDE_RESTAURATION.md`, § 4).
 
-## 6. Activer la reformulation des rapports par IA (facultatif, après décision du DCM)
+## 6. Stockage, photos et sauvegardes sur le disque (vérifié le 28/11/2026)
 
-Par défaut, les rapports sont rédigés automatiquement à partir des chiffres du SI, sans service externe. Pour activer une reformulation par IA :
-1. Le DCM valide le fournisseur, le coût et la conservation des données (section 19.13).
-2. 🔐 Render → Environment : ajouter `AI_PROVIDER=anthropic` et `AI_API_KEY=<clé>` (facultatif : `AI_MODEL`). Enregistrer (redémarrage automatique).
-3. La reformulation ne peut ajouter aucun chiffre : si un nombre absent des agrégats apparaît, le texte IA est rejeté et la rédaction automatique est conservée. Une panne IA n’empêche ni la génération ni les ventes.
+| Élément | Emplacement sur le disque | Vérification |
+|---|---|---|
+| Base SQLite (mode WAL) | `/var/data/bbl.db` (+ `bbl.db-wal`, `bbl.db-shm`) | conservée après redémarrage |
+| Photos et preuves | dans la base (table `photos`), accès contrôlé par profil | photo relue après redémarrage (HTTP 200, image/png) |
+| Sauvegardes des données | `/var/data/backups/bbl-…json.gz` (toutes les 6 h, au démarrage, à l’arrêt) | présentes |
+| Copies intégrales (photos comprises) | `/var/data/backups/bbl-complet-…db` (quotidiennes, 7 conservées) | présentes |
+| Sauvegarde avant migration | `/var/data/backups/…-avant-migration-schema72.json.gz` | testée automatiquement |
+| Sessions de connexion | dans la base | un redémarrage ne déconnecte personne |
 
-## 7. Domaine personnalisé (facultatif)
+Aucune écriture n’a lieu hors de `DATA_DIR`, sauf la page générée par `node build.js`, reconstruite à chaque déploiement.
+Ces sauvegardes sont sur le **même disque** que la base : organisez en plus une copie hors site (`docs/SAUVEGARDE_RESTAURATION.md`, § 3).
 
-🔐 Render → Settings → Custom Domains → ajouter `app.votre-domaine.ci`, puis créer chez votre registraire l’enregistrement DNS indiqué. Le certificat HTTPS est automatique. HTTPS est **obligatoire** pour le GPS et la caméra des téléphones.
+## 7. Publier sur GitHub — uniquement sur autorisation explicite
 
-## 8. Installation sur un ordinateur (essai local)
+Le dépôt local de référence est le dossier `Documents\GitHub\bbl-energy` de votre profil (dans OneDrive), ouvert dans GitHub Desktop.
 
-Node.js 24 (<https://nodejs.org>) puis, dans le dossier du projet :
+- **Avec GitHub Desktop** : choisir le dépôt `bbl-energy`, sélectionner la branche **`recette`** → *Publish branch* (ou *Push origin*). Ensuite, **seulement après la recette et l’étape § 3.1**, sélectionner `main` → *Push origin*.
+- **En ligne de commande**, à lancer séparément (d’abord `recette`, puis `main` après validation) :
+
+```powershell
+git -C "$env:USERPROFILE\OneDrive\Documents\GitHub\bbl-energy" push -u origin recette
+```
+
+```powershell
+git -C "$env:USERPROFILE\OneDrive\Documents\GitHub\bbl-energy" push origin main
+```
+
+Si `git` n’est pas reconnu, utilisez GitHub Desktop.
+
+## 8. Reformulation des rapports par IA (facultatif, après décision du DCM)
+
+Par défaut, les rapports sont rédigés automatiquement à partir des chiffres du système, sans service externe. Pour activer la reformulation par IA :
+- 🔐 Render → Environment : `AI_PROVIDER=anthropic` et `AI_API_KEY=<clé>` (facultatif : `AI_MODEL`).
+- Tout texte contenant un nombre absent des chiffres du système est rejeté.
+- Une panne de l’IA n’empêche ni la génération des rapports ni les ventes.
+
+## 9. Domaine personnalisé (facultatif)
+
+🔐 Render → Settings → Custom Domains → `app.votre-domaine.ci`, puis enregistrement DNS chez votre registraire. Le certificat HTTPS est automatique. HTTPS est obligatoire pour le GPS et la caméra des téléphones.
+
+## 10. Essai sur un ordinateur
+
+Avec Node.js 24 (<https://nodejs.org>), dans le dossier du projet :
 
 ```powershell
 node server/server.js --init --demo
@@ -74,7 +131,7 @@ node server/server.js --init --demo
 node server/server.js
 ```
 
-Ouvrir <http://localhost:8080>. Les identifiants de démonstration sont dans `data\IDENTIFIANTS_INITIAUX.txt` (à supprimer ensuite). Tests automatisés :
+Ouvrir <http://localhost:8080> ; identifiants de démonstration dans `data\IDENTIFIANTS_INITIAUX.txt` (à supprimer ensuite). Tests :
 
 ```powershell
 npm test

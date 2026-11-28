@@ -2,12 +2,16 @@
 # La base SQLite (comptes, données, PHOTOS, rapports) et les sauvegardes sont écrites dans DATA_DIR = /var/data (disque persistant).
 # L'offre gratuite ne convient PAS : pas de disque (données perdues à chaque redémarrage) et mise en veille (pas de rapports à 08h00).
 # Avec un disque, Render n'autorise qu'une seule instance : ne pas activer la mise à l'échelle horizontale.
+# IMPORTANT : le service de production existant « bbl-energy » a été créé à la main dans Render. Ce fichier ne modifie donc PAS
+# ses réglages : ils doivent être reproduits dans la page Render du service (voir docs/DEPLOIEMENT_RENDER.md, § 3).
+# Ne pas créer de Blueprint à partir de ce fichier tant que ce service existe (risque de doublon de nom).
 services:
   - type: web
     name: bbl-energy
     runtime: node
     plan: starter
-    autoDeploy: false      # production : déploiement MANUEL uniquement, après validation de la recette
+    branch: main
+    autoDeployTrigger: "off"   # production : déploiement MANUEL uniquement, après validation de la recette
     region: frankfurt
     buildCommand: node build.js
     startCommand: node server/server.js --auto-init

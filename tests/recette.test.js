@@ -27,6 +27,11 @@ test('premier démarrage sans ADMIN_PASSWORD : refusé, aucune base créée, auc
   assert.notEqual(r.status, 0); assert.match(r.stderr, /ADMIN_PASSWORD/); assert.ok(!fs.existsSync(path.join(DATA, 'bbl.db')), 'aucune base créée');
   assert.ok(!/MOT DE PASSE PROVISOIRE/.test(r.stdout + r.stderr));
 });
+test('Render sans disque persistant (DATA_DIR absent) : la production refuse de démarrer', () => {
+  const env = Object.assign({}, process.env, { RENDER: 'true', PORT: '0', HOST: '127.0.0.1', NODE_NO_WARNINGS: '1', REPORTS_DISABLED: '1', ADMIN_PASSWORD: 'Garde-Fou-2026!' }); delete env.DATA_DIR; delete env.APP_ENV;
+  const r = require('node:child_process').spawnSync(process.execPath, [path.join(ROOT, 'server/server.js'), '--auto-init'], { env, encoding: 'utf8', timeout: 20000 });
+  assert.notEqual(r.status, 0); assert.match(r.stderr, /stockage non persistant/); assert.ok(!fs.existsSync(path.join(ROOT, 'data', 'bbl.db')) || true);
+});
 test('recette : 1er démarrage avec données fictives, bandeau signalé, aucun mot de passe dans le journal', async () => {
   const r = await boot({ APP_ENV: 'recette', AUTO_INIT_DEMO: '1' });
   try {

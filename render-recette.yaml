@@ -9,6 +9,7 @@ services:
     plan: starter            # un disque est nécessaire pour tester les redémarrages et les sauvegardes (l'offre gratuite n'en a pas)
     region: frankfurt
     branch: recette          # branche dédiée à la recette : la production (main) n'est jamais déployée par un envoi sur cette branche
+    autoDeployTrigger: commit  # chaque envoi sur la branche « recette » redéploie la recette (et elle seule)
     buildCommand: node build.js
     startCommand: node server/server.js --auto-init
     healthCheckPath: /api/health

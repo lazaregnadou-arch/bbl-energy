@@ -39,7 +39,7 @@ node server/server.js --init --demo            # base de démonstration (+ compt
 node server/server.js --init --admin dg.bbl    # base de production vide, compte manager « dg.bbl »
 node server/server.js                          # démarrage
 node server/server.js --reset-password koffi   # nouveau mot de passe provisoire (compte oublié ou bloqué)
-npm test                                       # 68 tests automatisés (règles de gestion, V7.0 détaillée, serveur)
+npm test                                       # 72 tests automatisés (règles de gestion, V7.0 détaillée, serveur)
 ```
 
 Hébergement Render : voir `docs/DEPLOIEMENT_RENDER.md`. Sauvegardes : `docs/SAUVEGARDE_RESTAURATION.md`.

@@ -42,6 +42,12 @@ fs.mkdirSync(DATA_DIR, { recursive: true });
 const isNew = !fs.existsSync(DB_FILE);
 const AUTO_INIT = isNew && !flag('--init') && (flag('--auto-init') || process.env.AUTO_INIT === '1');
 const APP_ENV = process.env.APP_ENV === 'recette' ? 'recette' : 'production'; // « recette » : bandeau visible et données fictives possibles au 1er démarrage
+/* Garde-fou stockage : sur Render (variable RENDER fournie par l'hébergeur), la production refuse de démarrer sans DATA_DIR,
+   car la base, les photos et les sauvegardes seraient écrites dans un dossier temporaire effacé à chaque redémarrage. */
+if (process.env.RENDER && APP_ENV === 'production' && !process.env.DATA_DIR && process.env.ALLOW_EPHEMERAL_STORAGE !== '1') {
+  console.error('Démarrage refusé : stockage non persistant. Ajoutez un disque persistant monté sur /var/data et la variable DATA_DIR=/var/data (offre payante requise), puis redéployez. Aucune donnée n’a été créée ni modifiée.');
+  process.exit(1);
+}
 /* Premier démarrage automatique (hébergeur) : mot de passe administrateur OBLIGATOIRE, vérifié AVANT de créer la base,
    pour qu'aucun mot de passe provisoire n'apparaisse jamais dans les journaux de l'hébergeur. */
 if (AUTO_INIT && String(process.env.ADMIN_PASSWORD || '').length < 10) {

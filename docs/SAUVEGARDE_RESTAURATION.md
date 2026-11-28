@@ -7,7 +7,7 @@
 | Sauvegarde des données `bbl-AAAAMMJJHHMM-vN.json.gz` | état métier complet + liste des comptes (sans mots de passe) | toutes les 6 h, au démarrage, à l’arrêt, avant toute restauration | 30 fichiers (`BACKUP_KEEP`) |
 | **Copie intégrale** `bbl-complet-AAAAMMJJHHMM-quotidienne.db` | **toute la base** : données, comptes, **photos et preuves**, rapports IA et statuts de lecture, journal technique | 1 fois par jour (et à la demande) | 7 fichiers (`DB_BACKUP_KEEP`) |
 | Points de restauration | état métier versionné | toutes les 25 opérations, au démarrage, avant migration, avant restauration | 60 |
-| Avant migration V7.0 détaillée | état d’origine complet | une fois, au premier démarrage de la nouvelle version | permanent (fichier `…-avant-migration-v7.1.json.gz`) |
+| Avant migration des données | état d’origine complet | une fois, au premier démarrage d’une version qui fait évoluer le schéma | permanent (fichier `…-avant-migration-schema72.json.gz`) |
 
 ⚠️ Ces fichiers sont sur **le même disque** que la base. Il faut obligatoirement une copie **hors du serveur** (§ 3).
 ⚠️ Les sauvegardes ne sont pas chiffrées par l’application : conservez-les dans un espace protégé (exigence 16.04 « chiffrée » : partiellement satisfaite).

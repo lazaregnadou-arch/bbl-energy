@@ -17,5 +17,5 @@ Documentation :
 - `docs/RAPPORT_CORRECTIONS.md` — audit et corrections v6 → v7 (mission précédente).
 
 Code : `app/engine.js` (règles métier, exécutées par le serveur), `app/ui.js` + `app/ui_v7.js` (interface), `server/server.js` (base, droits, API),
-`server/reports.js` (planification 08h00 des rapports). Après modification : `node build.js`. Tests : `npm test` (70 tests).
+`server/reports.js` (planification 08h00 des rapports). Après modification : `node build.js`. Tests : `npm test` (72 tests).
 L'application d'origine (v6) est conservée sans modification dans `original/`.

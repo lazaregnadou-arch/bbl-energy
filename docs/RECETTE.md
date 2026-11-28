@@ -1,28 +1,81 @@
 # BBL Energy — Environnement de recette et cahier de recette
 
-L’environnement de **recette** est une copie séparée de l’application, réservée aux essais avant la mise en production. Il a son propre service Render, son propre disque et sa propre adresse : il ne lit ni ne modifie jamais la production.
-On le reconnaît au bandeau rouge **RECETTE**, affiché sur l’écran de connexion et en haut de chaque écran. Le titre de l’onglet du navigateur commence aussi par « RECETTE ».
+La **recette** est une copie séparée de l’application, réservée aux essais avant la mise en production.
+- Elle a son propre service Render (`bbl-energy-recette`), son propre disque, sa propre adresse et son propre mot de passe administrateur.
+- Elle suit sa propre branche Git (`recette`). Elle ne lit ni ne modifie jamais la production.
+- On la reconnaît au bandeau rouge **RECETTE**, affiché sur l’écran de connexion et en haut de chaque écran ; le titre de l’onglet commence par « RECETTE ».
 
-Les étapes marquées 🔐 demandent **vos** identifiants : vous seul les réalisez.
+Les étapes marquées 🔐 demandent **vos** identifiants (GitHub, Render) : vous seul les réalisez. Rien n’est publié ni déployé sans votre décision.
 
 ---
 
-## A. Créer l’environnement (environ 20 minutes)
+## A. Branches et circuit de mise à jour
 
-1. 🔐 **Publier le dépôt sur GitHub (privé)** — le dépôt Git est déjà préparé sur ce PC (dossier `BBL_Energy`, branche `main`) :
-   1. Ouvrir **GitHub Desktop** → menu *File* → *Add local repository…* → choisir le dossier `BBL_Energy` → *Add repository*.
-   2. Cliquer **Publish repository**. Laisser la case **« Keep this code private »** cochée, nom proposé : `bbl-energy` → *Publish repository*.
-   3. Vérifier sur github.com que le dépôt est bien marqué **Private** et qu’il ne contient ni dossier `data`, ni fichier `.db`.2. 🔐 Sur <https://dashboard.render.com> : **New → Blueprint** → choisir le dépôt → dans **Blueprint path**, saisir `render-recette.yaml`.
-3. 🔐 Saisir `ADMIN_PASSWORD` : un mot de passe **différent** de celui de la production, 10 caractères minimum.
-4. Valider. Render crée le service `bbl-energy-recette` (offre *Starter* et disque de 1 Go, environ 7,25 USD par mois). Au premier démarrage, l’application se remplit automatiquement de **données fictives** de démonstration : 6 structures, 88 PDV, 2 portefeuilles, des ventes, des supports de visibilité…
-5. Dans **Logs**, vérifier la ligne `Base de RECETTE (données fictives) créée`, puis `… environnement RECETTE`.
-6. Ouvrir l’adresse `https://bbl-energy-recette.onrender.com` : le bandeau rouge RECETTE doit apparaître. Se connecter avec `admin` et le mot de passe de l’étape 3.
+| Branche | Service Render | Déploiement | Contenu |
+|---|---|---|---|
+| `recette` | `bbl-energy-recette` (à créer) | **automatique** à chaque envoi sur `recette` | version à tester |
+| `main` | `bbl-energy` (production existante) | **manuel uniquement** (Auto-Deploy à désactiver, voir `DEPLOIEMENT_RENDER.md` § 3) | version validée |
 
-> Garde-fou : la variable `AUTO_INIT_DEMO` n’a d’effet que si `APP_ENV=recette`. La production ne peut donc jamais recevoir de données fictives (vérifié par un test automatisé).
+Circuit : modification → envoi sur `recette` → essais → validation du DCM → même version envoyée sur `main` → déploiement manuel de la production.
+Au 28/11/2026, les deux branches locales pointent sur le **même commit** : la version à tester est celle qui sera mise en production.
 
-## B. Créer les comptes des testeurs
+## B. Créer le service de recette, indépendant de la production (environ 20 minutes)
 
-DCM → **Paramètres → Comptes** → *Nouveau compte* : un compte par profil à tester. Les périmètres existent déjà dans les données fictives.
+### B1. Prérequis
+1. 🔐 **Désactiver l’Auto-Deploy de la production** (`DEPLOIEMENT_RENDER.md`, § 3, étape 1). C’est une précaution, même si la recette n’utilise pas `main`.
+2. 🔐 **Publier uniquement la branche `recette`** sur GitHub : GitHub Desktop → branche `recette` → *Publish branch* (commande exacte : `DEPLOIEMENT_RENDER.md`, § 7). Ne publiez pas encore `main`.
+
+### B2. Méthode recommandée : Blueprint
+1. 🔐 <https://dashboard.render.com> → **New → Blueprint**.
+2. Choisir votre dépôt privé `bbl-energy`, branche **`recette`**.
+3. **Blueprint Path** : `render-recette.yaml` (et non `render.yaml`, qui décrit la production).
+4. Render affiche le service à créer : vérifier
+   - le nom `bbl-energy-recette` ;
+   - l’offre *Starter* ;
+   - le disque `bbl-data-recette` de 1 Go sur `/var/data` ;
+   - la branche `recette`.
+   Il ne doit proposer **aucune** modification du service `bbl-energy`.
+5. Saisir `ADMIN_PASSWORD` : **différent** de celui de la production, 10 caractères minimum, conservé dans un endroit sûr.
+6. Relire le coût affiché (offre Starter + disque, environ 7,25 USD par mois), puis *Apply*.
+
+### B3. Méthode manuelle (si vous préférez ne pas utiliser de Blueprint)
+🔐 **New → Web Service** → votre dépôt privé `bbl-energy`, puis saisir exactement :
+
+| Champ | Valeur |
+|---|---|
+| Name | `bbl-energy-recette` |
+| Region | Frankfurt |
+| Branch | `recette` |
+| Runtime | Node |
+| Build Command | `node build.js` |
+| Start Command | `node server/server.js --auto-init` |
+| Instance Type | Starter |
+| Health Check Path | `/api/health` |
+| Auto-Deploy | On Commit |
+| Disk | Name `bbl-data-recette`, Mount Path `/var/data`, Size 1 Go |
+| Variables | `NODE_VERSION=24`, `NODE_NO_WARNINGS=1`, `APP_ENV=recette`, `AUTO_INIT_DEMO=1`, `DATA_DIR=/var/data`, `TRUST_PROXY=1`, `FORCE_SECURE_COOKIE=1`, `ADMIN_LOGIN=admin`, `ADMIN_PASSWORD=<mot de passe de recette>`, `REPORT_TEST_CLOCK=1` |
+
+### B4. Contrôle d’indépendance (à cocher)
+- ☐ Le service s’appelle `bbl-energy-recette` ; son adresse est différente de `bbl-energy.onrender.com`.
+- ☐ Il suit la branche **`recette`**, pas `main`.
+- ☐ Il a **son propre disque** (`bbl-data-recette`). Un disque Render n’est jamais partagé entre deux services.
+- ☐ `APP_ENV=recette` est présent ; aucun groupe de variables n’est partagé avec la production.
+- ☐ Son `ADMIN_PASSWORD` est différent de celui de la production.
+- ☐ Le service `bbl-energy` (production) n’a pas été modifié.
+
+### B5. Premier démarrage
+1. **Logs** : la ligne `Base de RECETTE (données fictives) créée` doit apparaître, puis `serveur démarré … environnement RECETTE`.
+2. Ouvrir `https://bbl-energy-recette.onrender.com` : le bandeau rouge **RECETTE** doit s’afficher. Se connecter avec `admin` et le mot de passe de l’étape B2.5.
+3. Les données sont **fictives** : 6 structures, 88 PDV, 2 portefeuilles, des ventes et des supports de visibilité.
+
+> Garde-fous vérifiés par les tests automatisés :
+> - `AUTO_INIT_DEMO` n’a d’effet que si `APP_ENV=recette` : la production ne peut jamais recevoir de données fictives ;
+> - sans `ADMIN_PASSWORD`, le premier démarrage est refusé ;
+> - en production sur Render, l’application refuse de démarrer sans disque (`DATA_DIR`).
+
+## C. Créer les comptes des testeurs
+
+DCM → **Paramètres → Comptes** → *Nouveau compte* : un compte par profil. Les périmètres existent déjà dans les données fictives.
 
 | Profil | Périmètre à choisir | Ce qu’il permet de tester |
 |---|---|---|
@@ -38,24 +91,23 @@ DCM → **Paramètres → Comptes** → *Nouveau compte* : un compte par profil 
 
 Le mot de passe provisoire s’affiche une seule fois : transmettez-le au testeur par un canal sûr.
 
-## C. (Facultatif) Tester la migration sur une copie de la production
+## D. (Plus tard, facultatif) Tester la migration sur une copie de la production
 
+Sans objet aujourd’hui (aucune donnée réelle en production). Quand la production contiendra des données :
 1. Production : DCM → Paramètres → Sauvegardes → **Télécharger une sauvegarde des données (JSON)**.
-2. Recette : DCM → Paramètres → Sauvegardes → **Restaurer depuis un fichier…** → choisir ce fichier.
-   Les données métier de production sont alors migrées automatiquement dans la recette. Les comptes et les photos de production ne sont **pas** copiés.
-3. Vérifier : chiffres d’affaires, stocks, créances et commissions identiques à la production ; contrôle d’intégrité à 0 incohérence (Paramètres → Général).
+2. Recette : DCM → Paramètres → Sauvegardes → **Restaurer depuis un fichier…**. Les données sont migrées automatiquement ; les comptes et les photos de production ne sont **pas** copiés.
+3. Vérifier que les chiffres sont identiques à ceux de la production, et que le contrôle d’intégrité affiche 0 incohérence.
+4. Recréer les comptes de test sur les structures réelles.
 
-Après cette restauration, les périmètres des comptes de test (créés sur les données fictives) peuvent ne plus exister : recréez les comptes de test sur les structures réelles.
-
-⚠️ La recette contient alors de **vraies données** : limitez les comptes aux personnes autorisées et supprimez le service à la fin de la recette.
+⚠️ La recette contient alors de vraies données : limitez les accès et supprimez le service à la fin de la recette.
 
 ---
 
-## D. Cahier de recette
+## E. Cahier de recette
 
 Cochez chaque ligne. Notez tout écart (capture d’écran, heure, compte utilisé).
 
-### D1. Appareils et réseau
+### E1. Appareils et réseau
 
 | # | Test | Résultat attendu | OK |
 |---|---|---|---|
@@ -66,7 +118,7 @@ Cochez chaque ligne. Notez tout écart (capture d’écran, heure, compte utilis
 | A5 | Mode avion → démarrer, faire et terminer une visite → réseau rétabli | Compteur « en attente », puis envoi automatique ; une seule visite, heures réelles conservées | ☐ |
 | A6 | Ordinateur (Chrome ou Edge) | Tous les onglets s’affichent | ☐ |
 
-### D2. Visites, horaires (section 20)
+### E2. Visites, horaires (section 20)
 
 | # | Test | Résultat attendu | OK |
 |---|---|---|---|
@@ -77,7 +129,7 @@ Cochez chaque ligne. Notez tout écart (capture d’écran, heure, compte utilis
 | H5 | Export Excel et PDF des horaires | Fichiers lisibles, limités au périmètre | ☐ |
 | H6 | Visite d’un distributeur sans aucune vente | La visite est comptée | ☐ |
 
-### D3. Visibilité et dotations (section 21)
+### E3. Visibilité et dotations (section 21)
 
 | # | Test | Résultat attendu | OK |
 |---|---|---|---|
@@ -94,7 +146,7 @@ Cochez chaque ligne. Notez tout écart (capture d’écran, heure, compte utilis
 | V11 | Cartographie : filtres et clic sur un PDV | Couleurs vert, jaune, orange, rouge, gris ; fiche avec historique | ☐ |
 | V12 | Commandes : proposition et exports | Aucune commande passée automatiquement | ☐ |
 
-### D4. Rapports IA (section 19)
+### E4. Rapports IA (section 19)
 
 | # | Test | Résultat attendu | OK |
 |---|---|---|---|
@@ -107,7 +159,7 @@ Cochez chaque ligne. Notez tout écart (capture d’écran, heure, compte utilis
 | R7 | DCM : statuts de lecture | Lu / non lu affiché pour chaque personne | ☐ |
 | R8 | Communication : rapport visibilité | Reçu sans validation du DCM | ☐ |
 
-### D5. Droits et sécurité
+### E5. Droits et sécurité
 
 | # | Test | Résultat attendu | OK |
 |---|---|---|---|
@@ -120,20 +172,23 @@ Cochez chaque ligne. Notez tout écart (capture d’écran, heure, compte utilis
 | S7 | Huit mots de passe faux de suite sur un même compte | Compte bloqué 15 minutes | ☐ |
 | S8 | Paramètres → Sauvegardes → Journal technique | Lignes `HABILITATION` et `ACCES REFUSE` présentes | ☐ |
 
-### D6. Données, sauvegardes, redémarrage
+### E6. Données, sauvegardes, redémarrage (disque persistant)
 
 | # | Test | Résultat attendu | OK |
 |---|---|---|---|
-| D1 | 🔐 Render → *Manual Deploy → Restart service*, puis reconnexion | Toutes les données (et les photos) toujours présentes | ☐ |
-| D2 | Télécharger la copie intégrale de la base (.db) | Fichier téléchargé | ☐ |
+| D1 | Créer une visite avec photo, puis 🔐 Render → *Manual Deploy → Restart service*, puis reconnexion | Visite **et photo** toujours présentes | ☐ |
+| D2 | Paramètres → Sauvegardes | Copie intégrale du jour listée ; téléchargement du fichier `.db` possible | ☐ |
 | D3 | Restaurer un point de restauration ancien, puis revenir au plus récent | Données conformes ; état précédent récupérable | ☐ |
 | D4 | Paramètres → Général → Contrôle d’intégrité | 0 incohérence | ☐ |
 | D5 | Non-régression : validation d’un mouvement, versement, commission (DCM) | Fonctionnent comme avant | ☐ |
+| D6 | Barre de navigation sur un petit téléphone (largeur ≤ 420 px) | Libellés lisibles, sans chevauchement | ☐ |
 
 ---
 
-## E. Fin de recette
+## F. Fin de recette
 
 - **Critères de passage en production** : toutes les lignes cochées, ou chaque écart accepté par écrit par le DCM ; essais A1 à A5 réussis sur de vrais téléphones.
-- Ensuite, et seulement sur votre autorisation explicite : mise à jour de la production selon `DEPLOIEMENT_RENDER.md` § 4.
-- 🔐 **Supprimer le service de recette** sur Render (et son disque) dès qu’il n’est plus utile, surtout si des données de production y ont été copiées.
+- Ensuite, et seulement sur votre autorisation explicite :
+  1. mise en conformité du service de production (`DEPLOIEMENT_RENDER.md`, § 3) ;
+  2. publication de `main` et déploiement manuel (§ 4 et § 7).
+- 🔐 **Supprimer le service de recette** sur Render, avec son disque, dès qu’il n’est plus utile, surtout si des données de production y ont été copiées.
