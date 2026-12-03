@@ -905,9 +905,32 @@ function renderLogin(msg) {
     '<label class="f" for="lg_p">Mot de passe</label><input id="lg_p" type="password" class="inp" autocomplete="current-password" required>' +
     (msg ? '<div class="note mt12" style="background:#FBE9E7;border-color:#B83227">' + esc(msg) + '</div>' : '') + '<button class="btn gold mt16" type="submit">Se connecter</button></form>' +
     '<p class="xs" style="color:#C9C6BE;position:relative;z-index:1">Mot de passe oublié : contactez le manager BBL qui peut le réinitialiser.</p></div>';
-  $('#loginf').onsubmit = async function (e) { e.preventDefault(); var b = e.target.querySelector('button'); b.disabled = true;
-    try { var r = await api('login', { login: val('lg_u'), password: $('#lg_p').value }); ME = r.user; await afterLogin(); }
-    catch (er) { renderLogin(er.message); } finally { b.disabled = false; } };
+  $('#loginf').onsubmit = async function (e) { e.preventDefault(); var b = e.target.querySelector('button'); b.disabled = true; var r;
+    // 1. authentification : seul un refus du serveur à cette étape est un échec de connexion
+    try { r = await api('login', { login: val('lg_u'), password: $('#lg_p').value }); }
+    catch (er) { renderLogin(er.message); b.disabled = false; return; }
+    ME = r.user;
+    // 2. chargement de l'espace : une erreur ici n'est PAS un mot de passe refusé (message distinct, signalée au journal du serveur)
+    await openSpace('connexion');
+  };
+}
+/* ouvre l'espace de l'utilisateur authentifié ; en cas d'échec du chargement, écran dédié (identifiants corrects) au lieu du formulaire */
+async function openSpace(stage) {
+  try { await afterLogin(); }
+  catch (er) { if (er && er.auth) return; // session expirée : le formulaire de connexion est déjà affiché
+    reportLoadError(stage, er); renderLoadError(er); }
+}
+function reportLoadError(stage, er) { try { fetch('api/client-error', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-BBL': '1' }, credentials: 'same-origin',
+  body: JSON.stringify({ stage: stage, message: String((er && er.message) || er || '').slice(0, 220) + (er && er.stack ? ' @ ' + String(er.stack).split('\n').slice(1, 2).join('').trim().slice(0, 120) : '') }) }).catch(function () { }); } catch (x) { } }
+function renderLoadError(er) {
+  closeSheet(); $('#topbar').innerHTML = ''; $('#topbar').classList.add('hide');
+  $('#view').innerHTML = '<div class="hero" style="min-height:100vh"><div class="row" style="position:relative;z-index:1;gap:12px"><img src="' + LOGO + '" alt="BBL Energy" style="height:56px;width:auto"><div class="logo">BBL <b>ENERGY</b></div></div>' +
+    '<div class="card mt16" id="loaderr" style="color:var(--ink)"><b>Connexion réussie' + (ME ? ' (' + esc(ME.login) + ')' : '') + ', mais votre espace n’a pas pu être chargé.</b>' +
+    '<p class="small mt8" style="color:var(--ink);opacity:1">Votre identifiant et votre mot de passe sont <b>corrects</b> : ne les ressaisissez pas et ne demandez pas de réinitialisation. L’incident a été signalé.</p>' +
+    '<div class="note mt8" style="background:#FBE9E7;border-color:#B83227">' + esc((er && er.offline) ? 'Serveur injoignable : vérifiez la connexion réseau.' : 'Détail : ' + String((er && er.message) || er || 'erreur inconnue').slice(0, 200)) + '</div>' +
+    '<button class="btn gold mt16" id="le_retry" type="button">Réessayer</button> <button class="btn ghost mt16" id="le_out" type="button">Se déconnecter</button></div></div>';
+  $('#le_retry').onclick = function () { openSpace('nouvel essai'); };
+  $('#le_out').onclick = function () { A.logout(); };
 }
 async function afterLogin() {
   $('#topbar').classList.remove('hide'); loadOutbox();
@@ -1153,6 +1176,6 @@ document.addEventListener('input', function (e) { var k = e.target.dataset && e.
     document.body.classList.add('srv');
     try { var me = await api('me'); ME = me.user; } catch (e) { ME = null; }
     if (!ME) return renderLogin();
-    await afterLogin();
+    await openSpace('réouverture de session'); // une erreur de chargement n'affiche plus une page vide ni le formulaire de connexion
   } else { loadLocal(); saveLocal(); render(); }
 })();

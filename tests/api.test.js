@@ -44,8 +44,10 @@ test('connexion : mauvais mot de passe refusé, limitation des tentatives, cooki
   assert.equal((await c.req('login', { login: 'awa', password: 'faux' })).status, 401);
   const r = await fetch(BASE + 'login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-BBL': '1' }, body: JSON.stringify({ login: 'admin', password: CREDS.admin.pw }) });
   assert.match(r.headers.get('set-cookie'), /HttpOnly; SameSite=Strict/);
+  // correctif du 03/12/2026 : 8 échecs RALENTISSENT le couple compte + adresse (plus de blocage du compte) ; le bon mot de passe passe après le délai
   for (let i = 0; i < 8; i++) await c.req('login', { login: 'gbeke', password: 'x' + i });
-  assert.equal((await c.req('login', { login: 'gbeke', password: CREDS.gbeke.pw })).status, 429);
+  const t0 = Date.now(); assert.equal((await c.req('login', { login: 'gbeke', password: 'x-encore' })).status, 401, 'toujours refusé, jamais bloqué'); assert.ok(Date.now() - t0 >= 1500, 'tentative ralentie');
+  assert.equal((await c.req('login', { login: 'gbeke', password: CREDS.gbeke.pw })).status, 200);
 });
 
 test('mot de passe provisoire : aucune opération avant changement', async () => {

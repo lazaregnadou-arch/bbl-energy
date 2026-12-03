@@ -80,7 +80,12 @@ CREATE TABLE IF NOT EXISTS report_runs(ts INTEGER NOT NULL, key TEXT, ok INTEGER
 /* ---------- Mots de passe ---------- */
 const scrypt = (pw, salt) => crypto.scryptSync(String(pw), salt, 64, { N: 16384, r: 8, p: 1 }).toString('hex');
 const newPassword = () => { const A = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789'; let s = ''; const b = crypto.randomBytes(12); for (let i = 0; i < 12; i++) s += A[b[i] % A.length]; return s.slice(0, 4) + '-' + s.slice(4, 8) + '-' + s.slice(8); };
-function setPassword(id, pw, mustChange) { const salt = crypto.randomBytes(16).toString('hex'); db.prepare('UPDATE users SET salt=?, hash=?, must_change=? WHERE id=?').run(salt, scrypt(pw, salt), mustChange ? 1 : 0, id); }
+function setPassword(id, pw, mustChange) { const salt = crypto.randomBytes(16).toString('hex'); db.prepare('UPDATE users SET salt=?, hash=?, must_change=? WHERE id=?').run(salt, scrypt(pw, salt), mustChange ? 1 : 0, id); revokeDevices(id, 'mot de passe changé ou réinitialisé'); }
+/* appareils de confiance d'un compte (limitation des connexions) : révoqués à chaque changement ou réinitialisation de mot de passe et à la
+   désactivation du compte — un appareil qui aurait servi à une connexion frauduleuse perd immédiatement ce statut */
+function revokeDevices(userId, why) { const u = db.prepare('SELECT login FROM users WHERE id=?').get(userId); if (!u) return;
+  const n = db.prepare("DELETE FROM login_fail WHERE k LIKE ? ESCAPE '\\' OR k LIKE ? ESCAPE '\\'").run('dev:' + u.login.replace(/[\\%_]/g, '\\$&') + '|%', 'pd:' + u.login.replace(/[\\%_]/g, '\\$&') + '|%').changes;
+  if (n) console.log(new Date().toISOString(), 'Appareils de confiance révoqués', u.login, '(' + why + ')'); }
 function createUser(login, display, role, ref) {
   login = String(login || '').trim().toLowerCase();
   if (!/^[a-z0-9._-]{3,40}$/.test(login)) throw biz('Identifiant invalide (3 à 40 caractères : lettres, chiffres, point, tiret).');
@@ -226,8 +231,37 @@ snapshot('Démarrage du serveur');
 
 /* ---------- Sessions ---------- */
 const sha = s => crypto.createHash('sha256').update(s).digest('hex');
-const cookies = req => Object.fromEntries((req.headers.cookie || '').split(';').map(c => c.trim().split('=')).filter(p => p[0]).map(p => [p[0], decodeURIComponent(p.slice(1).join('='))]));
-const clientIp = req => (TRUST_PROXY && req.headers['x-forwarded-for'] ? String(req.headers['x-forwarded-for']).split(',')[0].trim() : req.socket.remoteAddress) || '';
+// lecture des cookies qui n'échoue jamais : une valeur mal encodée (cookie posé par un autre outil sur le domaine) est ignorée
+const safeDecode = v => { try { return decodeURIComponent(v); } catch (e) { return null; } };
+const cookies = req => Object.fromEntries(String(req.headers.cookie || '').split(';').map(c => c.trim().split('=')).filter(p => p[0]).map(p => [p[0], safeDecode(p.slice(1).join('='))]).filter(p => p[1] !== null));
+/* ---------- Adresse du client (méthode qui échoue de manière sécurisée) ----------
+   Sur Render, le trafic public traverse Cloudflare puis le répartiteur de Render ; Cloudflare AJOUTE son entrée à X-Forwarded-For sans
+   effacer celle que le client a pu envoyer, et le nombre exact de proxys n'est pas documenté. Aucune position de l'en-tête n'est donc
+   retenue par défaut. L'adresse n'est considérée comme FIABLE que si sa source est configurée explicitement :
+   - sans TRUST_PROXY : adresse de la connexion (serveur exposé directement) ;
+   - CLIENT_IP_HEADER=cf-connecting-ip : en-tête posé par Cloudflare (Cloudflare refuse les requêtes publiques qui l'envoient déjà) ;
+   - TRUSTED_PROXY_HOPS=n : n-ième entrée en partant de la droite de X-Forwarded-For, à condition que l'en-tête en compte au moins n.
+   Dans tous les autres cas (TRUST_PROXY sans source configurée, en-tête absent, incomplet ou illisible) l'adresse est « non vérifiée » :
+   la limitation des connexions ne s'appuie alors sur AUCUNE adresse (pas de regroupement par adresse, pas de détection d'attaque
+   répartie, donc jamais de blocage), seulement sur le compte et sur l'appareil de confiance — jamais une valeur que le client a pu fabriquer. */
+const IP_RE = /^[0-9a-fA-F:.]{2,45}$/;
+const IP_HEADER = String(process.env.CLIENT_IP_HEADER || '').trim().toLowerCase();
+const HOPS = process.env.TRUSTED_PROXY_HOPS != null && process.env.TRUSTED_PROXY_HOPS !== '' ? Math.floor(+process.env.TRUSTED_PROXY_HOPS) : 0;
+if (IP_HEADER && !/^(cf-connecting-ip|true-client-ip|x-real-ip)$/.test(IP_HEADER)) { console.error('CLIENT_IP_HEADER non pris en charge : ' + IP_HEADER + ' (valeurs : cf-connecting-ip, true-client-ip, x-real-ip).'); process.exit(1); }
+if (process.env.TRUSTED_PROXY_HOPS && !(HOPS >= 1 && HOPS <= 5)) { console.error('TRUSTED_PROXY_HOPS doit être un entier de 1 à 5.'); process.exit(1); }
+if (IP_HEADER && HOPS) { console.error('CLIENT_IP_HEADER et TRUSTED_PROXY_HOPS sont définis ensemble : choisissez une seule source pour l’adresse du client.'); process.exit(1); }
+function clientAddr(req) { const sock = req.socket.remoteAddress || '';
+  if (!TRUST_PROXY) return { ip: sock, ok: true, via: 'connexion directe' };
+  if (IP_HEADER) { const h = String(req.headers[IP_HEADER] || '').trim(); return IP_RE.test(h) ? { ip: h, ok: true, via: IP_HEADER } : { ip: null, ok: false, via: IP_HEADER + ' absent ou illisible' }; }
+  if (HOPS) { const xff = String(req.headers['x-forwarded-for'] || '').split(',').map(s => s.trim()).filter(Boolean); const v = xff.length >= HOPS ? xff[xff.length - HOPS] : '';
+    return IP_RE.test(v) ? { ip: v, ok: true, via: 'x-forwarded-for, ' + HOPS + ' proxy(s) de confiance' } : { ip: null, ok: false, via: 'x-forwarded-for incomplet (' + xff.length + ' entrée(s) pour ' + HOPS + ' proxy(s))' }; }
+  return { ip: null, ok: false, via: 'source de l’adresse non configurée (CLIENT_IP_HEADER ou TRUSTED_PROXY_HOPS)' }; }
+let PROXY_DIAG = 0;
+/* diagnostic, sur les requêtes de CONNEXION uniquement (au plus une ligne toutes les 10 minutes) : vérifier sur l'hébergeur la source
+   retenue ; les en-têtes fournis par le client ne sont pas recopiés, seulement comptés */
+function proxyDiag(req, a) { if (!TRUST_PROXY || Date.now() - PROXY_DIAG < 10 * 60e3) return; PROXY_DIAG = Date.now(); const xn = String(req.headers['x-forwarded-for'] || '').split(',').filter(s => s.trim()).length;
+  log('Proxy : adresse ' + (a.ok ? 'retenue ' + a.ip + ' (' + a.via + ')' : 'NON VÉRIFIÉE — ' + a.via + ' : limitation par compte et appareil uniquement') + ' · X-Forwarded-For ' + xn + ' entrée(s) · CF-Connecting-IP ' + (req.headers['cf-connecting-ip'] ? 'présent' : 'absent') + ' · connexion depuis ' + (req.socket.remoteAddress || '?')); }
+const clientIp = req => { const a = clientAddr(req); return a.ok ? a.ip : 'non-verifiee'; };
 const isSecure = req => process.env.FORCE_SECURE_COOKIE === '1' || (TRUST_PROXY && req.headers['x-forwarded-proto'] === 'https') || !!req.socket.encrypted;
 function sessionUser(req) {
   const tok = cookies(req).bbl_sid; if (!tok || tok.length > 100) return null;
@@ -237,7 +271,62 @@ function sessionUser(req) {
   return s;
 }
 const pubUser = u => ({ login: u.login, name: u.display, role: u.role, ref: u.ref, mustChange: !!u.must_change });
-function tooMany(keys) { const since = Date.now() - 15 * 60e3; db.prepare('DELETE FROM login_fail WHERE ts<?').run(since); return keys.some(k => db.prepare('SELECT COUNT(*) n FROM login_fail WHERE k=? AND ts>=?').get(k, since).n >= (k.startsWith('ip:') ? 30 : 8)); }
+/* ---------- Limitation des tentatives de connexion (correctif du 03/12/2026) ----------
+   Aucune modification de la base : la table login_fail existante reçoit des clés supplémentaires (même format k / ts).
+   Fenêtre de 15 minutes. Aucun échec d'un AUTRE utilisateur ne peut refuser un bon mot de passe ; seuls des RALENTISSEMENTS s'appliquent,
+   sauf attaque répartie caractérisée, et même alors un APPAREIL DE CONFIANCE du titulaire reste accepté. La confiance est liée à
+   l'appareil (jeton aléatoire impossible à fabriquer), jamais à une adresse IP.
+   1. Couple compte + adresse : au-delà de LOGIN_PAIR_SLOW (8) échecs, les tentatives de CE couple sont ralenties progressivement
+      (2 s, doublé tous les 4 échecs, 30 s au plus). Le compte n'est pas bloqué ; le titulaire n'est pas gêné depuis une autre adresse.
+   2. Compte, depuis plusieurs adresses (ou adresse non vérifiée) : au-delà de LOGIN_ACCT_SLOW (8) échecs, le compte est ralenti
+      progressivement (1 s, doublé tous les 8 échecs, 30 s au plus), sauf depuis un appareil de confiance.
+   3. Attaque répartie caractérisée : au moins LOGIN_ATTACK_FAILS (40) échecs venant d'au moins LOGIN_ATTACK_IPS (5) adresses VÉRIFIÉES
+      différentes en 15 minutes : le compte est protégé (refus) sauf depuis un appareil de confiance, jusqu'à retomber sous ces seuils.
+      Si l'adresse n'est pas vérifiable, aucune attaque répartie ne peut être caractérisée : jamais de blocage, seulement des ralentissements.
+   4. Adresse vérifiée : au-delà de LOGIN_IP_SLOW (20) échecs, elle est ralentie (3 s, une tentative à la fois) mais JAMAIS bloquée.
+   Accès simultanés : les tentatives sur un même compte sont traitées une à une (file par compte), celles d'une adresse ralentie aussi ;
+   seules des files anormalement longues (attaque) sont refusées, jamais depuis un appareil de confiance.
+   Une connexion réussie efface les échecs du couple compte + adresse et de l'appareil. Chaque ralentissement, blocage, fin de
+   ralentissement et déblocage est écrit au journal du serveur (identifiant, adresse, compteurs), jamais un mot de passe.
+   Compteurs et appareils de confiance sont en base (conservés au redémarrage) ; files d'attente en mémoire (instance unique). */
+const envN = (k, d) => process.env[k] != null && process.env[k] !== '' ? +process.env[k] : d;
+const LOGIN_WINDOW = envN('LOGIN_WINDOW_MS', 15 * 60e3), TRUST_MS = envN('LOGIN_TRUST_MS', 30 * 864e5);
+const PAIR_SLOW = envN('LOGIN_PAIR_SLOW', 8), ACCT_SLOW = envN('LOGIN_ACCT_SLOW', 8), ATTACK_FAILS = envN('LOGIN_ATTACK_FAILS', 40), ATTACK_IPS = envN('LOGIN_ATTACK_IPS', 5);
+const IP_SLOW = envN('LOGIN_IP_SLOW', 20), IP_DELAY = envN('LOGIN_IP_DELAY_MS', 3000), DELAY_UNIT = envN('LOGIN_DELAY_UNIT_MS', 1000), DELAY_MAX = envN('LOGIN_DELAY_MAX_MS', 30000);
+const IP_QUEUE = envN('LOGIN_IP_QUEUE', 50), ACCT_QUEUE = envN('LOGIN_ACCT_QUEUE', 20);
+const logSafe = s => String(s || '').replace(/[^\w.@-]/g, '?').slice(0, 60); // identifiant saisi : aucun caractère de contrôle dans le journal
+const likeEsc = s => s.replace(/[\\%_]/g, '\\$&');
+const failCount = k => db.prepare('SELECT COUNT(*) n FROM login_fail WHERE k=? AND ts>=?').get(k, Date.now() - LOGIN_WINDOW).n;
+// adresses distinctes VÉRIFIÉES ayant échoué sur ce compte (les tentatives à adresse non vérifiée sont regroupées sous « ? » et ne comptent pas)
+const failIps = login => db.prepare("SELECT COUNT(DISTINCT k) n FROM login_fail WHERE k LIKE ? ESCAPE '\\' AND k NOT LIKE ? ESCAPE '\\' AND ts>=?").get('p:' + likeEsc(login) + '|%', 'p:' + likeEsc(login) + '|?', Date.now() - LOGIN_WINDOW).n;
+/* appareil de confiance : jeton aléatoire de 256 bits remis dans un cookie HttpOnly après une connexion réussie ; seule son empreinte est
+   conservée. Valable TRUST_DAYS jours après la dernière connexion réussie avec ce jeton, pour CE compte uniquement ; révoqué au changement
+   ou à la réinitialisation du mot de passe et à la désactivation du compte ; perd ce statut après PAIR_SLOW échecs depuis cet appareil. */
+const DEV_RE = /^[A-Za-z0-9_-]{43}$/;
+const devHashOf = req => { const t = cookies(req).bbl_dev; return t && DEV_RE.test(t) ? sha(t) : null; };
+const deviceKnown = (login, dh) => !!dh && !!db.prepare('SELECT 1 FROM login_fail WHERE k=? AND ts>=?').get('dev:' + login + '|' + dh, Date.now() - TRUST_MS);
+function loginCounters(login, ipKey, dh) { const P = failCount('p:' + login + '|' + (ipKey || '?')), A = failCount('u:' + login), D = failIps(login), I = ipKey ? failCount('ip:' + ipKey) : 0;
+  const trusted = deviceKnown(login, dh) && failCount('pd:' + login + '|' + dh) < PAIR_SLOW;
+  return { P, A, D, I, trusted, attack: A >= ATTACK_FAILS && D >= ATTACK_IPS, pairSlow: P >= PAIR_SLOW, acctSlow: A >= ACCT_SLOW && (D >= 2 || !ipKey), ipSlow: I >= IP_SLOW }; }
+const progressive = (n, base, step, unit) => Math.min(DELAY_MAX, unit * base * Math.pow(2, Math.floor(Math.max(0, n) / step)));
+/* files d'attente : une tentative à la fois par clé (compte, adresse ralentie) */
+const QUEUES = new Map();
+async function turn(key, cap) { const q = QUEUES.get(key) || { n: 0, tail: Promise.resolve() }; if (q.n >= cap) return null;
+  q.n++; QUEUES.set(key, q); let release; const mine = new Promise(r => { release = r; }); const prev = q.tail; q.tail = prev.then(() => mine); await prev;
+  return () => { release(); q.n--; if (q.n === 0 && QUEUES.get(key) === q) QUEUES.delete(key); }; }
+/* états de protection en cours (pour journaliser leur début et leur fin, une seule fois) */
+const LIMITS = new Map(), LOAD_ERR = new Map();
+function limitOn(key, text) { if (LIMITS.has(key) || LIMITS.size > 20000) return; LIMITS.set(key, Date.now()); log(text); }
+function limitOff(key, text) { if (!LIMITS.has(key)) return; LIMITS.delete(key); log(text); }
+setInterval(() => { // fin des ralentissements et déblocages : constatés dès que les compteurs repassent sous les seuils
+  try { for (const key of [...LIMITS.keys()]) { const [kind, a, b] = key.split('\u0001'); let still;
+      if (kind === 'pair') still = failCount('p:' + a + '|' + b) >= PAIR_SLOW; else if (kind === 'ip') still = failCount('ip:' + a) >= IP_SLOW;
+      else { const A = failCount('u:' + a), D = failIps(a); // même condition que loginCounters : plusieurs adresses vérifiées, ou tentatives à adresse non vérifiée
+        still = kind === 'attack' ? A >= ATTACK_FAILS && D >= ATTACK_IPS : A >= ACCT_SLOW && (D >= 2 || failCount('p:' + a + '|?') > 0); }
+      if (!still) limitOff(key, { pair: 'Fin de ralentissement ' + logSafe(a) + ' depuis ' + (b === '?' ? 'adresse non vérifiée' : b), ip: 'Fin de ralentissement de l’adresse ' + a, acct: 'Fin de ralentissement du compte ' + logSafe(a), attack: 'Déblocage du compte ' + logSafe(a) + ' (attaque répartie terminée)' }[kind]); }
+    db.prepare("DELETE FROM login_fail WHERE ts<? AND k NOT LIKE 'dev:%'").run(Date.now() - LOGIN_WINDOW); db.prepare("DELETE FROM login_fail WHERE ts<? AND k LIKE 'dev:%'").run(Date.now() - TRUST_MS);
+  } catch (e) { log('Limitation des connexions :', e.message); } }, +process.env.LOGIN_SWEEP_MS || 60e3).unref();
+const K = (...p) => p.join('\u0001');
 
 /* ---------- Photos ---------- */
 function storePhoto(dataUrl, user) {
@@ -431,21 +520,62 @@ async function api(req, res, route, url) {
   if (route === 'health') return send(req, res, 200, { app: 'bbl', ok: true, version: E.ENGINE_VERSION, env: APP_ENV, storage: EPHEMERAL ? 'temporaire' : 'persistant' });
   if (req.method === 'POST' && req.headers['x-bbl'] !== '1') return err(req, res, 403, 'Requête refusée.'); // protection CSRF
   if (route === 'login' && req.method === 'POST') {
-    const b = await readBody(req, 10e3); const login = String(b.login || '').trim().toLowerCase();
-    if (tooMany(['u:' + login, 'ip:' + ip])) return err(req, res, 429, 'Trop de tentatives. Réessayez dans 15 minutes.');
-    const u = db.prepare('SELECT * FROM users WHERE login=?').get(login);
-    const okPw = u && crypto.timingSafeEqual(Buffer.from(scrypt(b.password || '', u.salt), 'hex'), Buffer.from(u.hash, 'hex'));
-    if (!u || !okPw || !u.active) { db.prepare('INSERT INTO login_fail(k,ts) VALUES(?,?),(?,?)').run('u:' + login, Date.now(), 'ip:' + ip, Date.now()); if (!u) scrypt('x', 'y'); return err(req, res, 401, u && okPw && !u.active ? 'Compte désactivé.' : 'Identifiant ou mot de passe incorrect.'); }
-    const tok = crypto.randomBytes(32).toString('base64url');
-    db.prepare('INSERT INTO sessions(token,user_id,created,expires,ip,ua) VALUES(?,?,?,?,?,?)').run(sha(tok), u.id, Date.now(), Date.now() + SESSION_MS, ip, String(req.headers['user-agent'] || '').slice(0, 200));
-    db.prepare('UPDATE users SET last_login=? WHERE id=?').run(Date.now(), u.id); db.prepare('DELETE FROM sessions WHERE expires<?').run(Date.now());
-    log('Connexion', u.login, ip);
-    return send(req, res, 200, { user: pubUser(u) }, null, { 'Set-Cookie': `bbl_sid=${tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${Math.round(SESSION_MS / 1000)}${isSecure(req) ? '; Secure' : ''}` });
+    const b = await readBody(req, 10e3); const login = String(b.login || '').trim().toLowerCase().slice(0, 80); const L = logSafe(login);
+    db.prepare("DELETE FROM login_fail WHERE ts<? AND k NOT LIKE 'dev:%'").run(Date.now() - LOGIN_WINDOW);
+    const A0 = clientAddr(req), ipKey = A0.ok ? A0.ip : null, where = ipKey || 'adresse non vérifiée', dh = devHashOf(req); proxyDiag(req, A0);
+    const protectedMsg = 'Ce compte est temporairement protégé : de nombreuses tentatives ont été faites depuis plusieurs adresses. Réessayez depuis votre appareil habituel dans quelques minutes, ou contactez le DCM.';
+    const refuseAttack = c => { limitOn(K('attack', login), 'Blocage du compte ' + L + ' : attaque répartie (' + c.A + ' échecs depuis ' + c.D + ' adresses vérifiées en 15 min) ; seuls les appareils de confiance restent acceptés');
+      log('Connexion refusée', L, where, 'compte protégé (attaque répartie)'); return err(req, res, 429, protectedMsg); };
+    let c = loginCounters(login, ipKey, dh);
+    if (c.attack && !c.trusted) return refuseAttack(c);
+    const releases = [];
+    try {
+      if (!c.trusted) { // un appareil de confiance n'attend jamais derrière les tentatives d'un attaquant
+        // 1. compte : une tentative à la fois ; ralentissement progressif du couple compte + adresse et du compte attaqué depuis plusieurs adresses
+        const ra = await turn('acct:' + login, ACCT_QUEUE);
+        if (!ra) { log('Connexion refusée', L, where, 'trop de tentatives simultanées sur ce compte'); return err(req, res, 429, 'Trop de tentatives simultanées sur ce compte. Réessayez dans une minute.'); }
+        releases.push(ra); c = loginCounters(login, ipKey, dh); if (c.attack && !c.trusted) return refuseAttack(c);
+        let wait = 0;
+        if (c.pairSlow) { const d = progressive(c.P - PAIR_SLOW, 2, 4, DELAY_UNIT); wait = Math.max(wait, d); limitOn(K('pair', login, ipKey || '?'), 'Ralentissement ' + L + ' depuis ' + where + ' : ' + c.P + ' échecs de ce couple compte + adresse en 15 min (compte non bloqué)'); }
+        if (c.acctSlow) { const d = progressive(c.A - ACCT_SLOW, 1, 8, DELAY_UNIT); wait = Math.max(wait, d); limitOn(K('acct', login), 'Ralentissement du compte ' + L + ' : ' + c.A + ' échecs en 15 min, ' + c.D + ' adresse(s) vérifiée(s) (appareils de confiance non ralentis)'); }
+        if (wait) await new Promise(r => setTimeout(r, wait));
+        // 2. adresse vérifiée : ralentie au-delà du seuil, une tentative à la fois, jamais bloquée
+        if (c.ipSlow) { limitOn(K('ip', ipKey), 'Adresse ralentie ' + ipKey + ' : ' + c.I + ' échecs en 15 min (tentatives espacées de ' + IP_DELAY / 1000 + ' s, aucun compte bloqué)');
+          const ri = await turn('ip:' + ipKey, IP_QUEUE);
+          if (!ri) { log('Connexion refusée', L, where, 'afflux de connexions simultanées depuis cette adresse'); return err(req, res, 429, 'Trop de connexions simultanées depuis votre réseau. Réessayez dans une minute.'); }
+          releases.push(ri); await new Promise(r => setTimeout(r, IP_DELAY)); }
+      }
+      // vérification (synchrone : le comptage et l'enregistrement de l'échec ne peuvent pas être entrelacés avec une autre tentative)
+      const u = db.prepare('SELECT * FROM users WHERE login=?').get(login);
+      const okPw = u && crypto.timingSafeEqual(Buffer.from(scrypt(b.password || '', u.salt), 'hex'), Buffer.from(u.hash, 'hex'));
+      if (!u || !okPw || !u.active) { const t = Date.now(); const ins = db.prepare('INSERT INTO login_fail(k,ts) VALUES(?,?)');
+        ins.run('u:' + login, t); ins.run('p:' + login + '|' + (ipKey || '?'), t); if (ipKey) ins.run('ip:' + ipKey, t); if (dh && deviceKnown(login, dh)) ins.run('pd:' + login + '|' + dh, t); /* compteur d'échecs uniquement pour un appareil de confiance de ce compte */ if (!u) scrypt('x', 'y');
+        log('Connexion refusée', L, where, !u ? 'identifiant inconnu' : !okPw ? 'mot de passe incorrect' : 'compte désactivé'); // jamais le mot de passe
+        return err(req, res, 401, u && okPw && !u.active ? 'Compte désactivé.' : 'Identifiant ou mot de passe incorrect.'); }
+      // succès : échecs du couple compte + adresse et de l'appareil effacés ; appareil de confiance pour ce compte (jeton renouvelé, TRUST_MS)
+      db.prepare('DELETE FROM login_fail WHERE k=?').run('p:' + login + '|' + (ipKey || '?'));
+      if (dh) db.prepare('DELETE FROM login_fail WHERE k=? OR k=?').run('pd:' + login + '|' + dh, 'dev:' + login + '|' + dh);
+      const devTok = crypto.randomBytes(32).toString('base64url'); db.prepare('INSERT INTO login_fail(k,ts) VALUES(?,?)').run('dev:' + login + '|' + sha(devTok), Date.now());
+      limitOff(K('pair', login, ipKey || '?'), 'Fin de ralentissement ' + L + ' depuis ' + where + ' (connexion réussie)');
+      const tok = crypto.randomBytes(32).toString('base64url');
+      db.prepare('INSERT INTO sessions(token,user_id,created,expires,ip,ua) VALUES(?,?,?,?,?,?)').run(sha(tok), u.id, Date.now(), Date.now() + SESSION_MS, ipKey || 'non-verifiee', String(req.headers['user-agent'] || '').slice(0, 200));
+      db.prepare('UPDATE users SET last_login=? WHERE id=?').run(Date.now(), u.id); db.prepare('DELETE FROM sessions WHERE expires<?').run(Date.now());
+      log('Connexion', u.login, where + (c.trusted && (c.attack || c.acctSlow) ? ' (appareil de confiance, compte sous protection)' : ''));
+      const sec = isSecure(req) ? '; Secure' : '';
+      return send(req, res, 200, { user: pubUser(u) }, null, { 'Set-Cookie': [`bbl_sid=${tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${Math.round(SESSION_MS / 1000)}${sec}`,
+        `bbl_dev=${devTok}; HttpOnly; SameSite=Strict; Path=/api/login; Max-Age=${Math.round(TRUST_MS / 1000)}${sec}`] });
+    } finally { releases.reverse().forEach(r => r()); }
   }
   const user = sessionUser(req);
   if (route === 'me') return send(req, res, 200, { user: user ? pubUser(user) : null });
   if (!user) return err(req, res, 401, 'Non connecté.');
   if (route === 'logout') { db.prepare('DELETE FROM sessions WHERE token=?').run(user.token); return send(req, res, 200, { ok: true }, null, { 'Set-Cookie': 'bbl_sid=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' }); }
+  /* erreur de chargement de l'espace APRÈS une connexion réussie (signalée par l'écran) : écrite au journal du serveur, pour distinguer un
+     échec d'authentification d'un problème d'affichage. Texte borné, au plus 5 lignes par compte et par 10 minutes, aucune écriture en base. */
+  if (route === 'client-error' && req.method === 'POST') { const b = await readBody(req, 4e3); const now = Date.now();
+    const recent = (LOAD_ERR.get(user.id) || []).filter(t => t > now - 10 * 60e3);
+    if (recent.length < 5) { recent.push(now); log('Erreur de chargement de l’espace', user.login, '(' + user.role + ')', (String(b.stage || 'chargement').slice(0, 40) + ' : ' + String(b.message || '').slice(0, 220)).replace(/[\r\n\t]+/g, ' ')); }
+    LOAD_ERR.set(user.id, recent); return send(req, res, 200, { ok: true }); }
   if (route === 'password' && req.method === 'POST') {
     const b = await readBody(req, 10e3); const pw = String(b.password || '');
     if (!crypto.timingSafeEqual(Buffer.from(scrypt(b.old || '', user.salt), 'hex'), Buffer.from(user.hash, 'hex'))) return err(req, res, 400, 'Mot de passe actuel incorrect.');
@@ -499,7 +629,7 @@ async function api(req, res, route, url) {
         const pw = newPassword(); setPassword(t.id, pw, true); db.prepare('DELETE FROM sessions WHERE user_id=?').run(t.id); habLog(user, 'Mot de passe réinitialisé : ' + t.login + ' (sessions fermées)', ip); extra = { password: pw };
       } else if (b.action === 'toggle') {
         const t = db.prepare('SELECT * FROM users WHERE id=?').get(+b.id); if (!t) throw biz('Compte introuvable.'); if (t.id === user.id) throw biz('Vous ne pouvez pas désactiver votre propre compte.');
-        db.prepare('UPDATE users SET active=? WHERE id=?').run(t.active ? 0 : 1, t.id); if (t.active) db.prepare('DELETE FROM sessions WHERE user_id=?').run(t.id);
+        db.prepare('UPDATE users SET active=? WHERE id=?').run(t.active ? 0 : 1, t.id); if (t.active) { db.prepare('DELETE FROM sessions WHERE user_id=?').run(t.id); revokeDevices(t.id, 'compte désactivé'); }
         if (t.role === 'pdv') execute(user, 'pdvConnect', { pdv: t.ref, on: !t.active }, ip);
         habLog(user, 'Compte ' + t.login + ' ' + (t.active ? 'désactivé (sessions fermées)' : 'réactivé'), ip);
       } else if (b.action === 'update') { // changement de profil ou de périmètre d'un compte : DCM uniquement, jamais sur son propre compte, effet immédiat
