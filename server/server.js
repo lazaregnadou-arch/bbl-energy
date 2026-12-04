@@ -601,7 +601,8 @@ async function api(req, res, route, url) {
     try {
       // les preuves photo ne sont reconnues que si le serveur a réellement reçu l'image (aucun indicateur « photo: true » n'est cru sur parole)
       delete payload.photoId; delete payload.depPhotoId; if (cmd === 'visitFinish') { payload.photo = false; payload.depPhoto = false; }
-      if (payload.photoData) { payload.photoId = storePhoto(payload.photoData, user); stored.push(payload.photoId); delete payload.photoData; if (cmd === 'visitFinish') payload.photo = true; }
+      if (cmd === 'defDeclare') payload.photo = false; // photo du produit défectueux obligatoire : seule une image réellement reçue compte
+      if (payload.photoData) { payload.photoId = storePhoto(payload.photoData, user); stored.push(payload.photoId); delete payload.photoData; if (cmd === 'visitFinish' || cmd === 'defDeclare') payload.photo = true; }
       if (payload.depPhotoData) { payload.depPhotoId = storePhoto(payload.depPhotoData, user); stored.push(payload.depPhotoId); delete payload.depPhotoData; }
       const result = execute(user, cmd, payload, ip);
       if (result && result.dup) stored.forEach(id => db.prepare('DELETE FROM photos WHERE id=?').run(id));
