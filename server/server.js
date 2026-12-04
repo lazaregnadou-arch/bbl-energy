@@ -38,6 +38,16 @@ const args = process.argv.slice(2), flag = n => args.includes(n), opt = n => { c
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 
 /* ---------- Base de données ---------- */
+/* Garde-fou du disque persistant : sur un hébergeur (Render) ou si REQUIRE_PERSISTENT_DISK=1, hors stockage temporaire DÉCLARÉ
+   (STORAGE_MODE=temporaire, recette gratuite), le dossier DATA_DIR doit déjà exister, c'est-à-dire être le disque monté par l'hébergeur.
+   Sans cette vérification, une erreur de chemin ou un disque absent ferait créer silencieusement le dossier sur le stockage temporaire :
+   la base serait effacée au premier redémarrage alors que tout semblerait « persistant ». */
+if ((process.env.RENDER || process.env.REQUIRE_PERSISTENT_DISK === '1') && process.env.STORAGE_MODE !== 'temporaire' && process.env.ALLOW_EPHEMERAL_STORAGE !== '1' && !flag('--init')
+  && process.env.DATA_DIR && !fs.existsSync(DATA_DIR)) { // DATA_DIR absent : cas déjà traité plus bas (refus en production, stockage temporaire signalé en recette)
+  console.error('ARRÊT DE SÉCURITÉ : aucun disque persistant monté sur ' + DATA_DIR + '.\n' +
+    'Ajoutez un disque persistant monté sur ce chemin (Render : offre payante, onglet « Disks », Mount Path /var/data) avec DATA_DIR=/var/data, puis redéployez. Aucune donnée n’a été créée ni modifiée.');
+  process.exit(1);
+}
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const isNew = !fs.existsSync(DB_FILE);
 const AUTO_INIT = isNew && !flag('--init') && (flag('--auto-init') || process.env.AUTO_INIT === '1');
@@ -517,7 +527,8 @@ setInterval(() => { try { E.bindState(STATE); if ((STATE.vis && STATE.vis.dotati
 
 async function api(req, res, route, url) {
   const ip = clientIp(req);
-  if (route === 'health') return send(req, res, 200, { app: 'bbl', ok: true, version: E.ENGINE_VERSION, env: APP_ENV, storage: EPHEMERAL ? 'temporaire' : 'persistant' });
+  if (route === 'health') { // dbCreated : date de la première opération enregistrée (création de la base) ; si elle change après un redémarrage, la base a été recréée
+    const first = db.prepare('SELECT MIN(ts) t FROM commands').get(); return send(req, res, 200, { app: 'bbl', ok: true, version: E.ENGINE_VERSION, env: APP_ENV, storage: EPHEMERAL ? 'temporaire' : 'persistant', dbCreated: first && first.t ? new Date(first.t).toISOString() : null }); }
   if (req.method === 'POST' && req.headers['x-bbl'] !== '1') return err(req, res, 403, 'Requête refusée.'); // protection CSRF
   if (route === 'login' && req.method === 'POST') {
     const b = await readBody(req, 10e3); const login = String(b.login || '').trim().toLowerCase().slice(0, 80); const L = logSafe(login);
