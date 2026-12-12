@@ -53,7 +53,10 @@ test('06-07 Gestionnaire A : son portefeuille autorisé, portefeuille B refusé'
   const list = (await a.req('portfolios')).body; assert.deepEqual(list.portfolios.map(p => p.id), ['PF1']); assert.equal(list.national, null, 'pas de données nationales');
   const st = (await a.req('state')).body.state;
   assert.deepEqual(st.orgs.filter(o => o.type !== 'BBL').map(o => o.id).sort(), ['d1', 'p1']); assert.ok(st.sales.every(s => ['org:p1', 'org:d1'].includes(s.seller) || st.pdvs.some(p => p.id === s.buyer)));
-  assert.ok(st.versements.every(v => ['p1', 'd1'].includes(v.org))); assert.ok(st.comm.every(c => ['p1', 'd1'].includes(c.ben))); assert.ok(!st.stock['org:d2'] && !st.stock.dir && !st.stock['com:com1']);
+  assert.ok(st.versements.every(v => ['p1', 'd1'].includes(v.org))); assert.ok(st.comm.every(c => ['p1', 'd1'].includes(c.ben))); assert.ok(!st.stock['org:d2'] && !st.stock.dir);
+  // remarque n°9 (12/12/2026) : la gestionnaire voit aussi le stock des commerciaux BBL qui suivent ses structures, et seulement eux
+  const coms = st.orgs.filter(o => ['p1', 'd1'].includes(o.id)).map(o => 'com:' + o.com);
+  assert.deepEqual(Object.keys(st.stock).sort(), ['org:d1', 'org:p1', 'gst:g1'].concat(coms).filter((x, i, arr) => arr.indexOf(x) === i).sort()); // + son propre stock (elle approvisionne)
   assert.ok(st.pdvs.every(p => ['p1', 'd1'].includes(p.org))); assert.equal(st.audit.length, 0);
 });
 test('08-09 Gestionnaire A : URL modifiée ou appel direct de l’API du portefeuille B → refusé et journalisé', async () => {
@@ -70,8 +73,11 @@ test('10-11 Gestionnaire A : finances de son portefeuille en lecture, toute opé
   const a = await as('gest.abidjan'); const st = (await a.req('state')).body.state; const v0 = st.v;
   assert.ok(st.versements.length > 0 && st.payments.length >= 0 && st.comm.length > 0, 'données financières visibles');
   for (const [cmd, p] of [['versementConfirm', { id: st.versements[0].id }], ['versementReject', { id: st.versements[0].id, reason: 'x' }], ['commValidate', { org: 'd1' }], ['commPay', { org: 'd1', proof: 'x' }], ['contractUpdate', { ctr: st.contracts[0].id }],
-    ['mvCancel', { id: st.moves[0].id }], ['litResolve', { id: st.moves[0].id, how: 'perte' }], ['sale', { pdv: st.pdvs[0].id, lines: [] }], ['pfAssignGest', { user: 'g1', pf: 'PF2' }], ['staffCreate', { kind: 'GSEN', name: 'Moi' }]]) {
+    ['litResolve', { id: st.moves[0].id, how: 'perte' }], ['sale', { pdv: st.pdvs[0].id, lines: [] }], ['pfAssignGest', { user: 'g1', pf: 'PF2' }], ['staffCreate', { kind: 'GSEN', name: 'Moi' }]]) {
     const r = await a.cmd(cmd, p); assert.equal(r.status, 400, cmd); assert.match(r.body.error, /non autorisée/, cmd); }
+  // depuis le 12/12/2026 elle gère son stock, mais seulement le sien : annuler ou valider le mouvement d'un autre reste refusé
+  const other = st.moves.find(m => m.status === 'en attente' && m.from !== 'gst:g1' && m.to !== 'gst:g1');
+  if (other) { let r = await a.cmd('mvCancel', { id: other.id }); assert.equal(r.status, 400); r = await a.cmd('mvApprove', { id: other.id }); assert.equal(r.status, 400); assert.match(r.body.error, /votre propre stock/); }
   assert.equal((await a.req('state')).body.state.v, v0);
   assert.ok(journal().some(j => j.login === 'gest.abidjan' && j.cmd === 'commValidate' && j.ok === 0), 'tentative journalisée');
 });
@@ -125,8 +131,12 @@ test('refus par défaut : aucune commande métier exécutable par un gestionnair
   const src = fs.readFileSync(path.join(ROOT, 'app/engine.js'), 'utf8'); const cmds = [...new Set([...src.matchAll(/^\s{2}(\w+): function \(p, a\)/gm)].map(m => m[1]))];
   assert.ok(cmds.length > 50, 'commandes trouvées : ' + cmds.length);
   const st = E.seed(); E.bindState(st);
+  // exception décidée le 12/12/2026 : la gestionnaire gère son propre stock (elle approvisionne son portefeuille) — liste fermée, rien d'autre
+  const STOCK = ['mvRequest', 'mvApprove', 'mvRefuse', 'mvShip', 'mvReceive', 'mvCancel'];
+  assert.deepEqual(Object.keys(E.READ_ONLY_ROLES.gest).filter(c => c !== 'notifRead').sort(), STOCK.slice().sort());
   for (const role of [{ role: 'gsenior', ref: 'gs1' }, { role: 'gest', ref: 'g1' }]) for (const c of cmds) {
-    if (c === 'notifRead') continue; assert.throws(() => E.runCommand(c, {}, role), /non autorisée/, role.role + ' / ' + c); }
+    if (c === 'notifRead') continue; if (role.role === 'gest' && STOCK.includes(c)) { assert.throws(() => E.runCommand(c, {}, role), undefined, c); continue; }
+    assert.throws(() => E.runCommand(c, {}, role), /non autorisée/, role.role + ' / ' + c); }
   assert.doesNotThrow(() => E.runCommand('notifRead', { to: 'g1' }, { role: 'gest', ref: 'g1' }));
   assert.throws(() => E.runCommand('notifRead', { to: 'g2' }, { role: 'gest', ref: 'g1' }), /autre utilisateur/);
 });

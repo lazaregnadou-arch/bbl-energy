@@ -29,7 +29,7 @@ let S1, CREDS; const as = async l => new Client(BASE, CREDS).login(l);
 test.before(async () => { CREDS = initDemo(DATA, PORT); S1 = startServer(DATA, PORT); await S1.ready; });
 test.after(() => { S1 && S1.srv.kill(); });
 
-test('nouveaux profils : DG, DAF et Responsable Communication se connectent avec des vues conformes', async () => {
+test('nouveaux profils : DG, DAF et Directrice Communication se connectent avec des vues conformes', async () => {
   const rc = await as('communication'); const st = (await rc.req('state')).body.state;
   assert.equal(st.sales.length, 0); assert.equal(st.versements.length, 0); assert.equal(st.comm.length, 0); assert.ok(st.vis.stock.central); assert.ok(st.pdvs.length > 0 && st.pdvs.every(p => p.firstSale === undefined));
   assert.equal((await rc.cmd('mvApprove', { id: 'x' })).status, 400, 'aucun droit commercial'); assert.equal((await rc.req('admin/users')).status, 403);

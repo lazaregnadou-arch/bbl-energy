@@ -154,11 +154,15 @@ function readPhoto(file, label, cb) {
   if (!file || !/^image\//.test(file.type)) { toast('Fichier non reconnu comme photo.'); return; }
   var fr = new FileReader(); fr.onerror = function () { toast('Lecture de la photo impossible.'); };
   fr.onload = function () { var h = hash(fr.result); var img = new Image(); img.onerror = function () { toast('Photo illisible.'); };
-    img.onload = function () { var w = Math.min(1000, img.width), hh = Math.round(img.height * w / img.width); var c = document.createElement('canvas'); c.width = w; c.height = hh; var x = c.getContext('2d');
+    img.onload = function () { var ph = visualHash(img); var w = Math.min(1000, img.width), hh = Math.round(img.height * w / img.width); var c = document.createElement('canvas'); c.width = w; c.height = hh; var x = c.getContext('2d');
       x.drawImage(img, 0, 0, w, hh); x.fillStyle = 'rgba(0,0,0,.55)'; x.fillRect(0, hh - 40, w, 40); x.fillStyle = '#E59A12'; x.font = 'bold 18px sans-serif';
-      x.fillText(label + ' · ' + new Date().toLocaleString('fr-FR'), 12, hh - 14); cb(c.toDataURL('image/jpeg', .72), h); }; img.src = fr.result; };
+      x.fillText(label + ' · ' + new Date().toLocaleString('fr-FR'), 12, hh - 14); cb(c.toDataURL('image/jpeg', .72), h, ph); }; img.src = fr.result; };
   fr.readAsDataURL(file);
 }
+/* empreinte visuelle 64 bits (« dHash ») calculée sur le téléphone, avant l'horodatage : deux photos de la même façade donnent des empreintes proches */
+function visualHash(img) { try { var c = document.createElement('canvas'); c.width = 9; c.height = 8; var x = c.getContext('2d'); x.drawImage(img, 0, 0, 9, 8); var d = x.getImageData(0, 0, 9, 8).data; var bits = '';
+  for (var y = 0; y < 8; y++) for (var i = 0; i < 8; i++) { var a = (y * 9 + i) * 4, b = a + 4; bits += (d[a] * .299 + d[a + 1] * .587 + d[a + 2] * .114) > (d[b] * .299 + d[b + 1] * .587 + d[b + 2] * .114) ? '1' : '0'; }
+  var hex = ''; for (var k = 0; k < 64; k += 4) hex += parseInt(bits.substr(k, 4), 2).toString(16); return hex; } catch (e) { return ''; } }
 function fakePhoto(label) {
   var c = document.createElement('canvas'); c.width = 640; c.height = 420; var x = c.getContext('2d');
   var g = x.createLinearGradient(0, 0, 640, 420); g.addColorStop(0, '#5a4a3a'); g.addColorStop(1, '#2b2b30'); x.fillStyle = g; x.fillRect(0, 0, 640, 420);
@@ -205,7 +209,7 @@ var gauge = function (v, lbl) { return '<div><div class="row between small"><spa
 /* ============ Mouvements, validations, défectueux ============ */
 var ST_CHIP = { 'en attente': 'y', 'approuvé': 'g', 'en transit': 'k', 'litige': 'r', 'refusé': 'r', 'annulé': 'n', 'clôturé': '' };
 var mvLines = function (m) { return m.lines.map(function (l) { return m.type === T_ADJ ? P(l.sku).short + ' : ' + packs(l.before, l.sku) + ' → ' + packs(l.counted, l.sku) + ' compté' : P(l.sku).short + ' ' + packs(l.units, l.sku) + (l.received != null && l.received !== l.units ? ' (reçu ' + packs(l.received, l.sku) + ')' : ''); }).join(' · '); };
-var canValidate = function () { return ROLE() === 'manager'; };
+var canValidate = function (m) { return ROLE() === 'manager' || (!!m && ROLE() === 'gest' && m.from === myLoc() && m.type !== T_ADJ); }; // la gestionnaire valide les demandes adressées à son stock
 var myLoc = function () { return actorLoc(MODE === 'server' ? { role: ME.role, ref: ME.ref } : localActor()); };
 function moveRow(m, opts) {
   opts = opts || {}; var age = Math.max(1, Math.round((now() - m.ts) / HOUR));
@@ -219,18 +223,18 @@ function moveSheet(id) {
   var v = m.lines.reduce(function (a, l) { return a + (l.units / PK) * (m.price ? m.price[l.sku] : P(l.sku).cess); }, 0);
   var mine = myLoc() === m.from || myLoc() === m.to;
   var credit = '';
-  if (m.status === 'en attente' && m.to.indexOf('org:') === 0 && m.price && canValidate()) { var o = m.to.slice(4), c = contractOf(o); if (c) { var after = confiedOf(o) + dueOf(o) + v; credit = '<div class="note mt8' + (after > c.credit ? '" style="background:#FBE9E7;border-color:#B83227' : ' g') + '">Crédit après opération : <b>' + fmtM(after) + ' F</b> / plafond ' + fmtM(c.credit) + ' F' + (after > c.credit ? ' — <b>dépassement</b>' : '') + '</div>'; } }
+  if (m.status === 'en attente' && m.to.indexOf('org:') === 0 && m.price && canValidate(m)) { var o = m.to.slice(4), c = contractOf(o); if (c) { var after = confiedOf(o) + dueOf(o) + v; credit = '<div class="note mt8' + (after > c.credit ? '" style="background:#FBE9E7;border-color:#B83227' : ' g') + '">Crédit après opération : <b>' + fmtM(after) + ' F</b> / plafond ' + fmtM(c.credit) + ' F' + (after > c.credit ? ' — <b>dépassement</b>' : '') + '</div>'; } }
   return '<h3>' + esc(m.type) + '</h3><div class="row wrap" style="gap:6px"><span class="chip ' + (ST_CHIP[m.status] || '') + '">' + m.status + '</span><span class="chip n">' + m.id + '</span>' + (m.urgent ? '<span class="chip r">urgent</span>' : '') + '</div>' +
     '<table class="tbl mt12"><tr><td class="muted">Expéditeur</td><td>' + esc(locName(m.from)) + '</td></tr><tr><td class="muted">Destinataire</td><td>' + esc(locName(m.to)) + '</td></tr>' +
     '<tr><td class="muted">Date et heure</td><td>' + dt(m.ts) + '</td></tr><tr><td class="muted">Produits</td><td>' + mvLines(m) + '</td></tr>' +
     (m.docRef ? '<tr><td class="muted">Document</td><td>' + esc(m.docRef) + '</td></tr>' : '') +
     (m.price && m.to.indexOf('org:') === 0 && contractOf(m.to.slice(4)) ? '<tr><td class="muted">Contrat applicable</td><td>' + contractOf(m.to.slice(4)).id + ' · ' + m.lines.map(function (l) { return P(l.sku).short + ' ' + fmt(m.price[l.sku]) + '/pk'; }).join(' · ') + '</td></tr>' : '') +
-    '<tr><td class="muted">Manager validateur</td><td>' + esc(m.validator || '— en attente') + '</td></tr>' + (m.type !== T_ADJ ? '<tr><td class="muted">Valeur</td><td>' + fmt(v) + (m.price ? ' (prix du contrat)' : '') + '</td></tr>' : '') +
+    '<tr><td class="muted">' + (m.from.indexOf('gst:') === 0 ? 'Validé par' : 'Manager validateur') + '</td><td>' + esc(m.validator || '— en attente') + '</td></tr>' + (m.type !== T_ADJ ? '<tr><td class="muted">Valeur</td><td>' + fmt(v) + (m.price ? ' (prix du contrat)' : '') + '</td></tr>' : '') +
     (m.sale ? '<tr><td class="muted">Vente liée</td><td>' + m.sale + '</td></tr>' : '') + (m.note ? '<tr><td class="muted">Motif</td><td>' + esc(m.note) + '</td></tr>' : '') + (m.reason ? '<tr><td class="muted">Motif du refus / annulation</td><td>' + esc(m.reason) + '</td></tr>' : '') + '</table>' + credit +
     '<div class="sec-t">Historique de validation</div><div class="list">' + (m.hist || []).map(function (h) { return '<div class="it" style="padding:6px 0"><div class="small" style="flex:1">' + esc(h.what) + '<div class="xs muted">' + dt(h.ts) + ' · ' + esc(h.who) + '</div></div></div>'; }).join('') + '</div>' +
-    (m.status === 'en attente' ? (canValidate() ? '<label class="f" for="mv_r">Motif (obligatoire en cas de refus)</label><input id="mv_r" class="inp" placeholder="Ex. stock à réserver pour un autre client">' +
+    (m.status === 'en attente' ? (canValidate(m) ? '<label class="f" for="mv_r">Motif (obligatoire en cas de refus)</label><input id="mv_r" class="inp" placeholder="Ex. stock à réserver pour un autre client">' +
       '<div class="grid2 mt12"><button class="btn line" data-a="mvrefuse" data-x="' + m.id + '">Refuser</button><button class="btn gold" data-a="mvok" data-x="' + m.id + '">Approuver</button></div>' :
-      '<div class="note mt12">Validation réservée exclusivement au manager BBL compétent.</div>' + (mine ? '<button class="btn line mt8" data-a="mvcancel" data-x="' + m.id + '">Annuler ma demande</button>' : '')) : '') +
+      '<div class="note mt12">Validation réservée ' + (m.from.indexOf('gst:') === 0 ? 'à la gestionnaire (' + esc(uname(m.from.slice(4))) + ')' : 'exclusivement au manager BBL compétent') + '.</div>' + (mine ? '<button class="btn line mt8" data-a="mvcancel" data-x="' + m.id + '">Annuler ma demande</button>' : '')) : '') +
     (m.status === 'litige' && canValidate() ? '<div class="note mt12" style="background:#FBE9E7;border-color:#B83227">Écart de ' + fmtN(m.gap / PK) + ' pack(s) entre expédié et reçu. Aucune correction sans votre décision.' + (m.sale ? ' En cas de perte, la vente liée est réduite d’autant.' : '') + '</div>' +
       '<div class="grid2 mt8"><button class="btn line sm" style="width:100%" data-a="litok" data-x="' + m.id + '|perte">Constater la perte</button><button class="btn sm" style="width:100%" data-a="litok" data-x="' + m.id + '|retrouvé">Quantité retrouvée</button></div>' : '');
 }
@@ -247,7 +251,8 @@ function myMoveCards(loc) {
     '<button class="btn mt8" data-a="ship" data-x="' + m.id + '">Expédier (débit du stock et mise en transit)</button></div>'; }).join('');
 }
 function myRequests(loc) {
-  var L = S.moves.filter(function (m) { return (m.from === loc || m.to === loc) && ['en attente', 'refusé', 'litige', 'annulé'].indexOf(m.status) >= 0 && now() - m.ts < 30 * DAY; }).sort(function (a, b) { return b.ts - a.ts; });
+  var L = S.moves.filter(function (m) { return (m.from === loc || m.to === loc) && ['en attente', 'refusé', 'litige', 'annulé'].indexOf(m.status) >= 0 && now() - m.ts < 30 * DAY
+    && !(loc.indexOf('gst:') === 0 && m.from === loc && m.status === 'en attente' && m.type !== T_ADJ); }) // gestionnaire : déjà dans « Demandes à traiter ».sort(function (a, b) { return b.ts - a.ts; });
   return L.length ? '<div class="sec-t">Mes demandes de mouvement</div><div class="card list">' + L.slice(0, 8).map(function (m) { return moveRow(m); }).join('') + '</div>' : '';
 }
 function stockStates(loc) {
@@ -337,9 +342,15 @@ function mDef() {
 /* ---------- Demande de mouvement ---------- */
 function reqOptions(loc) {
   var L = [], o = loc.indexOf('org:') === 0 ? org(loc.slice(4)) : null;
-  if (loc === 'dir') { L.push(['BBL → Commercial', 'dir', COMS().map(function (u) { return 'com:' + u.id; }), null]); L.push(['BBL → Partenaire / Distributeur', 'dir', ACTORS().map(function (a) { return 'org:' + a.id; }), null]);
+  if (loc === 'dir') { L.push(['BBL → Gestionnaire', 'dir', S.users.filter(function (u) { return u.role === 'GEST' && u.status !== 'inactif' && u.pf; }).map(function (u) { return 'gst:' + u.id; }), null]); L.push(['BBL → Commercial', 'dir', COMS().map(function (u) { return 'com:' + u.id; }), null]); L.push(['BBL → Partenaire / Distributeur', 'dir', ACTORS().map(function (a) { return 'org:' + a.id; }), null]);
     L.push([T_ENTRY, 'ext', ['dir'], T_ENTRY]); L.push([T_ADJ, 'dir', ['dir'], T_ADJ]); return L; }
-  L.push(['Approvisionnement depuis le dépôt BBL', 'dir', [loc], 'Approvisionnement']);
+  if (loc.indexOf('gst:') === 0) { // la gestionnaire : reçoit du Dépôt BBL, approvisionne son portefeuille
+    var cl = clientsOf(loc); L.push(['Approvisionnement depuis le dépôt BBL', 'dir', [loc], 'Approvisionnement']);
+    L.push(['Envoyer à un commercial BBL', loc, cl.filter(function (x) { return x.indexOf('com:') === 0; }), null]); L.push(['Envoyer à un distributeur / partenaire', loc, cl.filter(function (x) { return x.indexOf('org:') === 0; }), null]);
+    L.push([T_RET, loc, ['dir'], T_RET]); L.push([T_ADJ, loc, [loc], T_ADJ]); return L.filter(function (x) { return x[2].length; }); }
+  var sup = suppliersOf(loc); // circuit : c'est la gestionnaire qui approvisionne (le dépôt seulement si aucune gestionnaire)
+  if (sup.length) sup.forEach(function (g) { L.push(['Approvisionnement auprès de ' + uname(g.slice(4)) + ' (gestionnaire)', g, [loc], 'Approvisionnement']); });
+  else L.push(['Approvisionnement depuis le dépôt BBL', 'dir', [loc], 'Approvisionnement']);
   if (loc.indexOf('com:') === 0) L.push(['Commercial → Partenaire / Distributeur', loc, S.orgs.filter(function (x) { return x.com === loc.slice(4); }).map(function (x) { return 'org:' + x.id; }), null]);
   if (o && S.orgs.some(function (d) { return d.partner === o.id; })) L.push(['Partenaire → Distributeur rattaché', loc, S.orgs.filter(function (d) { return d.partner === o.id; }).map(function (d) { return 'org:' + d.id; }), null]);
   L.push([T_RET, loc, ['dir'], T_RET]); L.push([T_ADJ, loc, [loc], T_ADJ]);
@@ -351,12 +362,15 @@ function reqSheet() {
   return '<h3>Demande de mouvement de stock</h3><label class="f" for="rq_kind">Type de mouvement</label><select id="rq_kind" class="inp" data-ch="rqkind">' + types.map(function (x) { return '<option value="' + esc(x[0]) + '" ' + (x[0] === t[0] ? 'selected' : '') + '>' + esc(x[0]) + '</option>'; }).join('') + '</select>' +
     (dst.length > 1 ? '<label class="f" for="rq_to">Destinataire</label><select id="rq_to" class="inp">' + dst.map(function (d) { return '<option value="' + d + '">' + esc(locName(d)) + '</option>'; }).join('') + '</select>' : '<input type="hidden" id="rq_to" value="' + dst[0] + '"><div class="small mt8">' + esc(locName(src)) + ' → <b>' + esc(locName(dst[0])) + '</b></div>') +
     '<div class="xs muted mt8">' + (isAdj ? 'Saisissez la quantité <b>comptée</b> (packs) uniquement pour les produits à corriger.' : 'Quantités en packs.') + '</div>' +
-    PRODUCTS.map(function (p) { return '<div class="row between" style="padding:4px 0"><label class="small" for="rq_' + p.sku + '">' + p.short + ' <span class="xs muted">' + (isAdj ? 'système ' + packs(stockOf(src)[p.sku] || 0, p.sku) : isEntry ? '' : 'dispo ' + Math.floor(avail(src, p.sku) / p.upp) + ' pk') + '</span></label><input class="inp" style="width:84px;padding:8px" inputmode="numeric" id="rq_' + p.sku + '" placeholder="' + (isAdj ? 'compté' : '0') + '"></div>'; }).join('') +
+    PRODUCTS.map(function (p) { return '<div class="row between" style="padding:4px 0"><label class="small" for="rq_' + p.sku + '">' + p.short + ' <span class="xs muted">' + (isAdj ? 'système ' + packs(stockOf(src)[p.sku] || 0, p.sku) : isEntry || (src.indexOf('gst:') === 0 && src !== myLoc()) ? '' : 'dispo ' + Math.floor(avail(src, p.sku) / p.upp) + ' pk') + '</span></label><input class="inp" style="width:84px;padding:8px" inputmode="numeric" id="rq_' + p.sku + '" placeholder="' + (isAdj ? 'compté' : '0') + '"></div>'; }).join('') +
     (isEntry ? '<label class="f" for="rq_doc">N° bon de livraison / bon de production (obligatoire)</label><input id="rq_doc" class="inp" placeholder="Ex. BL-2026-0153">' : '') +
     (isAdj || t[3] === T_RET || isEntry ? '<label class="f" for="rq_note">Motif' + (isAdj ? ' (obligatoire)' : '') + '</label><input id="rq_note" class="inp" placeholder="' + (t[3] === T_RET ? 'Ex. invendus' : isEntry ? 'Ex. production du jour' : 'Ex. inventaire physique') + '">' : '') +
     '<label class="row small mt12" style="gap:8px"><input type="checkbox" id="rq_urg"> Demande urgente</label>' +
-    '<div class="note mt8">' + (isEntry ? 'Après approbation, le stock du dépôt n’augmente qu’à la réception et au comptage physique.' : 'La demande sera transmise au manager BBL. Aucune sortie de marchandise avant son approbation.') + '</div>' +
-    '<button class="btn gold mt12" data-a="rqgo">Envoyer la demande</button>';
+    '<div class="note mt8">' + (isEntry ? 'Après approbation, le stock du dépôt n’augmente qu’à la réception et au comptage physique.'
+      : src === myLoc() && src.indexOf('gst:') === 0 && !isAdj ? 'Vous décidez de cet envoi : le stock est réservé tout de suite, puis vous l’expédiez ; le destinataire confirme la réception.'
+      : src.indexOf('gst:') === 0 ? 'La demande sera transmise à votre gestionnaire (' + esc(uname(src.slice(4))) + '). Aucune sortie de marchandise avant son accord.'
+      : 'La demande sera transmise au manager BBL. Aucune sortie de marchandise avant son approbation.') + '</div>' +
+    '<button class="btn gold mt12" data-a="rqgo">' + (src === myLoc() && src.indexOf('gst:') === 0 && !isAdj && t[3] !== T_RET ? 'Enregistrer l’envoi' : 'Envoyer la demande') + '</button>';
 }
 
 /* ============ Espace Manager (administration + supervision) ============ */
@@ -515,7 +529,7 @@ function mCap() {
     '<button class="btn line" data-a="csvvisits">Exporter les visites (CSV)</button>';
 }
 function mStock() {
-  var locs = ['dir'].concat(COMS().map(function (u) { return 'com:' + u.id; })).concat(ACTORS().map(function (o) { return 'org:' + o.id; }));
+  var locs = ['dir'].concat(S.users.filter(function (u) { return u.role === 'GEST' && u.status !== 'inactif'; }).map(function (u) { return 'gst:' + u.id; })).concat(COMS().map(function (u) { return 'com:' + u.id; })).concat(ACTORS().map(function (o) { return 'org:' + o.id; }));
   return '<div class="card" style="background:var(--green);color:#fff"><div class="xs" style="color:var(--gold);font-weight:600">STOCK DÉPÔT DIRECTION</div><div class="pop" style="font-size:26px;font-weight:700">' + fmtN(totalUnits('dir') / PK) + ' packs</div><div class="xs" style="color:#C9C6BE">valeur au prix de cession ' + fmtM(stockValue('dir')) + ' F</div>' +
     '<div class="grid2 mt12"><button class="btn gold sm" style="width:100%" data-a="rqform" data-x="dir">Sortie / transfert</button><button class="btn sm" style="width:100%;background:rgba(255,255,255,.14)" data-a="rqform" data-x="dir|' + T_ENTRY + '">Entrée usine / fournisseur</button></div><div class="xs mt8" style="color:#C9C6BE">Toute sortie du dépôt passe par une demande validée ; toute entrée est comptée à la réception.</div></div>' +
     stockStates('dir') + myMoveCards('dir') +
@@ -565,9 +579,10 @@ function mPar() {
 }
 function parTeam() {
   return '<div class="card"><b class="small">Managers et périmètres</b>' + S.users.filter(function (u) { return u.role === 'MGR'; }).map(function (u) { return '<div class="it" style="padding:7px 0"><div class="av sm">' + ini(u.name) + '</div><div style="flex:1"><div class="t">' + esc(u.name) + '</div><div class="xs muted">Périmètre national · validation des mouvements · administration</div></div></div>'; }).join('') + '</div>' +
-    '<div class="card"><b class="small">Commerciaux BBL et objectifs mensuels</b>' + COMS().map(function (u) { var t = S.targets[u.id] || {}; return '<div class="it" style="padding:8px 0;flex-wrap:wrap"><div style="flex:1;min-width:140px"><div class="t">' + esc(u.name) + '</div><div class="xs muted">' + u.id + ' · ' + esc(u.city || '') + ' · ' + S.orgs.filter(function (o) { return o.com === u.id; }).length + ' acteur(s) · ' + S.pdvs.filter(function (p) { return p.com === u.id; }).length + ' PDV</div></div>' +
+    '<div class="card"><b class="small">Commerciaux BBL et objectifs mensuels</b>' + COMS().map(function (u) { var t = S.targets[u.id] || {}; return '<div class="it" style="padding:8px 0;flex-wrap:wrap"><div style="flex:1;min-width:140px"><div class="t">' + esc(u.name) + '</div><div class="xs muted">' + u.id + ' · ' + esc(u.city || '') + (u.zone ? ' · zone : ' + esc(u.zone) : '') + ' · ' + S.orgs.filter(function (o) { return o.com === u.id; }).length + ' structure(s) supervisée(s) · ' + S.pdvs.filter(function (p) { return p.com === u.id; }).length + ' PDV</div></div>' +
       '<div class="row" style="gap:4px;flex-wrap:wrap">' + [['visites', 'Visites'], ['uniques', 'Uniques'], ['nouveaux', 'Nouveaux'], ['ca', 'CA']].map(function (x) { return '<input class="inp" style="width:' + (x[0] === 'ca' ? 96 : 64) + 'px;padding:6px" inputmode="numeric" id="tg_' + u.id + '_' + x[0] + '" title="' + x[1] + '" aria-label="' + x[1] + ' ' + esc(u.name) + '" value="' + (t[x[0]] || '') + '">'; }).join('') + '<button class="chip g" data-a="tgcom" data-x="' + u.id + '">OK</button></div></div>'; }).join('') + '<div class="xs muted mt8">Ordre : visites · PDV uniques · nouveaux PDV · CA (F) par mois.</div>' +
-    '<div class="hr"></div><b class="small">Nouveau commercial BBL</b><div class="grid2"><div><label class="f" for="nc_n">Nom</label><input id="nc_n" class="inp"></div><div><label class="f" for="nc_c">Ville</label><select id="nc_c" class="inp">' + Object.keys(CITIES).map(function (c) { return '<option>' + c + '</option>'; }).join('') + '</select></div></div><label class="f" for="nc_t">Téléphone</label><input id="nc_t" class="inp" inputmode="tel"><button class="btn line mt8" data-a="newcom">Créer le commercial</button></div>' +
+    (MODE === 'server' ? '<div class="note g mt8">Un nouveau commercial BBL se crée dans <b>Paramètres › Comptes</b> (profil Commercial BBL) : il apparaît ici automatiquement, avec ses objectifs.</div><button class="btn line mt8" data-a="partab" data-x="acc">Ouvrir les comptes</button></div>'
+      : '<div class="hr"></div><b class="small">Nouveau commercial BBL</b><div class="grid2"><div><label class="f" for="nc_n">Nom</label><input id="nc_n" class="inp"></div><div><label class="f" for="nc_c">Ville</label><select id="nc_c" class="inp">' + Object.keys(CITIES).map(function (c) { return '<option>' + c + '</option>'; }).join('') + '</select></div></div><label class="f" for="nc_t">Téléphone</label><input id="nc_t" class="inp" inputmode="tel"><button class="btn line mt8" data-a="newcom">Créer le commercial</button></div>') +
     '<div class="card"><b class="small">Catalogue — prix de base par pack</b><div class="xs muted">Le prix de cession de base sert aux ventes directes et à la valorisation ; les contrats existants conservent leurs prix.</div>' + PRODUCTS.map(function (p) { return '<div class="row between mt8" style="flex-wrap:wrap;gap:6px"><span class="xs" style="flex:1;min-width:150px">' + p.sku + ' · ' + esc(p.name) + ' · ' + p.upp + ' u/pack</span><span class="row" style="gap:4px"><input class="inp" style="width:78px;padding:6px" inputmode="numeric" id="pc_' + p.sku + '" value="' + p.cess + '" aria-label="Cession ' + esc(p.short) + '" title="Cession"><input class="inp" style="width:78px;padding:6px" inputmode="numeric" id="pv_' + p.sku + '" value="' + p.pv + '" aria-label="PV ' + esc(p.short) + '" title="PV indicatif"><button class="chip g" data-a="prodsave" data-x="' + p.sku + '">OK</button></span></div>'; }).join('') + '<div class="xs muted mt8">Colonnes : cession · prix de vente indicatif.</div></div>';
 }
 function parLog() {
@@ -592,7 +607,7 @@ function parBackup() {
     '<div class="card"><b class="small">Points de restauration</b>' + (B.snapshots.map(function (s) { return '<div class="it" style="padding:7px 0"><div class="small" style="flex:1">Version ' + s.version + ' · ' + dt(s.ts) + '<div class="xs muted">' + esc(s.reason) + ' · ' + Math.round(s.size / 1024) + ' Ko</div></div><button class="chip y" data-a="snaprestore" data-x="' + s.version + '">Restaurer</button></div>'; }).join('') || '<div class="xs muted mt8">Aucun</div>') + '</div>' +
     '<div class="card"><b class="small">Journal technique (dernières opérations)</b>' + B.history.map(function (h) { return '<div class="it" style="padding:6px 0"><div class="xs" style="flex:1"><b>' + esc(h.cmd) + '</b> · ' + esc(h.login) + ' · v' + h.version + (h.ok ? '' : ' · <span style="color:#B83227">refusée : ' + esc(h.error) + '</span>') + '<div class="muted">' + dt(h.ts) + ' · ' + esc(h.ip || '') + '</div></div></div>'; }).join('') + '<button class="btn line sm mt8" data-a="bakreload">Actualiser</button></div>';
 }
-var ROLE_LBL = { manager: 'DCM — Manager BBL', dg: 'Directeur Général', daf: 'DAF', rcom: 'Responsable Communication', gsenior: 'Gestionnaire Senior', gest: 'Gestionnaire', commercial: 'Commercial BBL', distributeur: 'Distributeur', partenaire: 'Partenaire', pdv: 'Point de vente', cdi: 'Commercial externe (partenaire / distributeur)' };
+var ROLE_LBL = { manager: 'DCM — Manager BBL', dg: 'Directeur Général', daf: 'DAF', rcom: 'Directrice Communication', gsenior: 'Gestionnaire Senior', gest: 'Gestionnaire', commercial: 'Commercial BBL', distributeur: 'Distributeur', partenaire: 'Partenaire', pdv: 'Point de vente', cdi: 'Commercial externe (partenaire / distributeur)' };
 function refOptions(role) {
   if (role === 'manager') return S.users.filter(function (u) { return u.role === 'MGR'; }).map(function (u) { return [u.id, u.name]; });
   if (role === 'dg' || role === 'daf' || role === 'rcom') return S.users.filter(function (u) { return u.role === role.toUpperCase(); }).map(function (u) { return [u.id, u.name]; });
@@ -604,17 +619,7 @@ function refOptions(role) {
   if (role === 'pdv') return S.pdvs.map(function (p) { return [p.id, p.name + ' · ' + p.code]; });
   return [];
 }
-function parAccounts() {
-  var A_ = UI.acc; if (!A_) { loadAdmin('acc'); return '<div class="card small muted">Chargement…</div>'; }
-  var role = UI.accRole || 'commercial';
-  return '<div class="note g mb8">Chaque personne a son propre compte. Le profil et le périmètre sont attribués ici et contrôlés par le serveur à chaque opération.</div>' +
-    '<div class="card list">' + A_.map(function (u) { return '<div class="it" style="flex-wrap:wrap"><div style="flex:1;min-width:150px"><div class="t">' + esc(u.display) + ' <span class="xs muted">(' + esc(u.login) + ')</span></div><div class="xs muted">' + (ROLE_LBL[u.role] || u.role) + ' · ' + esc(u.refLabel || u.ref) + ' · dernière connexion ' + (u.lastLogin ? dt(u.lastLogin) : 'jamais') + '</div></div>' +
-      '<span class="row" style="gap:4px"><span class="chip ' + (u.active ? '' : 'r') + '">' + (u.active ? 'actif' : 'désactivé') + '</span>' + (u.login !== ME.login ? '<button class="chip n" data-a="accupd" data-x="' + u.id + '">Profil</button><button class="chip n" data-a="accpw" data-x="' + u.id + '">Mot de passe</button><button class="chip ' + (u.active ? 'r' : 'g') + '" data-a="acctoggle" data-x="' + u.id + '">' + (u.active ? 'Désactiver' : 'Activer') + '</button>' : '') + '</span></div>'; }).join('') + '</div>' +
-    '<div class="card"><b class="small">Nouveau compte</b><div class="grid2"><div><label class="f" for="ac_l">Identifiant</label><input id="ac_l" class="inp" autocomplete="off" placeholder="ex. koffi.nguessan" value="' + esc(UI.accL || '') + '"></div><div><label class="f" for="ac_d">Nom affiché</label><input id="ac_d" class="inp" value="' + esc(UI.accD || '') + '"></div></div>' +
-    '<label class="f" for="ac_r">Profil</label><select id="ac_r" class="inp" data-ch="accrole">' + Object.keys(ROLE_LBL).map(function (r) { return '<option value="' + r + '"' + (r === role ? ' selected' : '') + '>' + ROLE_LBL[r] + '</option>'; }).join('') + '</select>' +
-    '<label class="f" for="ac_ref">Périmètre</label><select id="ac_ref" class="inp">' + refOptions(role).map(function (x) { return '<option value="' + esc(x[0]) + '">' + esc(x[1]) + '</option>'; }).join('') + '</select>' +
-    '<p class="xs muted mt8">Un mot de passe provisoire est généré ; il devra être changé à la première connexion.</p><button class="btn mt8" data-a="accnew">Créer le compte</button></div>';
-}
+function parAccounts() { return accountsPage(); } // écran des comptes : module V7 (ui_v7.js) — création avec tous les paramètres, fiche détaillée, suppression
 async function loadAdmin(what) {
   if (loadAdmin.busy) return; loadAdmin.busy = true;
   try { if (what === 'acc') UI.acc = (await api('admin/users')).users; else UI.bak = await api('admin/info'); render(); }
@@ -624,8 +629,8 @@ async function loadAdmin(what) {
 /* ============ Espace Commercial BBL ============ */
 function vCommercial() {
   var me = user(S.session.com); if (!me) return brandHdr('Commercial BBL') + '<main><div class="card">Profil commercial introuvable.</div></main>';
-  var body = UI.visit ? cVisit(visitCtx()) : ({ home: cHome, pdv: cPdvs, stock: cStock, vis: function () { return visModule(); }, res: function (m) { return cResults(m) + hoursPanel(null, 'Horaires d’activité — moi et mon réseau'); }, rpt: function () { return reportsPanel(); } }[UI.com] || cHome)(me);
-  var nav = UI.visit ? '' : '<nav class="nav">' + [['home', I.home, 'Accueil'], ['pdv', I.pin, 'PDV'], ['stock', I.box, 'Stock'], ['vis', I.eye, 'Visibilité'], ['res', I.chart, 'Résultats'], ['rpt', I.doc, 'Rapports']].map(function (x) { return '<button class="' + (UI.com === x[0] ? 'on' : '') + '" data-a="tab" data-x="com:' + x[0] + '">' + x[1] + x[2] + '</button>'; }).join('') + '</nav>';
+  var body = UI.visit ? cVisit(visitCtx()) : ({ home: cHome, pdv: cPdvs, net: cNet, stock: cStock, vis: function () { return visModule(); }, res: function (m) { return cResults(m) + hoursPanel(null, 'Horaires d’activité — moi et mon réseau'); }, rpt: function () { return reportsPanel(); } }[UI.com] || cHome)(me);
+  var nav = UI.visit ? '' : '<nav class="nav">' + [['home', I.home, 'Accueil'], ['pdv', I.pin, 'PDV'], ['net', I.users, 'Réseau'], ['stock', I.box, 'Stock'], ['vis', I.eye, 'Visibilité'], ['res', I.chart, 'Résultats'], ['rpt', I.doc, 'Rapports']].map(function (x) { return '<button class="' + (UI.com === x[0] ? 'on' : '') + '" data-a="tab" data-x="com:' + x[0] + '">' + x[1] + x[2] + '</button>'; }).join('') + '</nav>';
   return brandHdr(esc(me.name) + ' · Commercial BBL', bell(me.id)) + '<main>' + body + '</main>' + nav;
 }
 var myPdvs = function (me) { return S.pdvs.filter(function (p) { return p.com === me.id; }); };
@@ -653,12 +658,12 @@ function cHome(me) {
     (MODE === 'server' && SV.outbox.length ? '<div class="note mb8">' + SV.outbox.length + ' opération(s) enregistrée(s) hors connexion, en attente d’envoi.</div>' : '') +
     (al.length ? '<div class="sec-t">Ruptures de mon portefeuille</div><div class="card list">' + al.map(function (a) { return '<div class="it"><span class="chip ' + (a.prio === 'P1' ? 'r' : a.prio === 'P2' ? 'y' : 'n') + '">' + a.prio + '</span><div style="flex:1"><div class="t">' + P(a.sku).short + '</div><div class="xs muted">' + esc(locName(a.target)) + ' · ' + esc(a.kind) + '</div></div>' + (pdv(a.target) ? '<button class="chip g" data-a="alok" data-x="' + a.id + '">Traitée</button>' : '') + '</div>'; }).join('') + '</div>' : '') +
     '<div class="sec-t">À visiter en priorité</div>' +
-    '<div class="card list">' + (toVisit.map(function (p) { return '<div class="it" data-a="startvisit" data-x="' + p.id + '" style="cursor:pointer"><div style="flex:1"><div class="t">' + esc(p.name) + '</div><div class="xs muted">' + esc(p.commune) + ' · dernière visite ' + (p.lastVisit ? dd(p.lastVisit) : 'jamais') + '</div></div>' + (openAl[p.id] ? '<span class="chip r">Rupture</span>' : '<span class="chip n">' + pdvStatus(p) + '</span>') + '</div>'; }).join('') || '<div class="small muted">Aucun PDV dans votre portefeuille.</div>') + '</div>' +
-    '<button class="btn gold" data-a="startvisit">' + ic('cam', 18) + ' Démarrer une visite</button>';
+    '<div class="card list">' + (toVisit.map(function (p) { return '<div class="it" data-a="startvisit" data-x="' + p.id + '" style="cursor:pointer"><div style="flex:1"><div class="t">' + esc(p.name) + '</div><div class="xs muted">' + esc(p.commune) + ' · dernière visite ' + (p.lastVisit ? dd(p.lastVisit) : 'jamais') + '</div></div>' + (openAl[p.id] ? '<span class="chip r">Rupture</span>' : '<span class="chip n">' + pdvStatus(p) + '</span>') + '</div>'; }).join('') || '<div class="small muted">Aucun PDV pour l’instant : ils s’enregistrent pendant vos visites.</div>') + '</div>' +
+    '<button class="btn gold" data-a="startvisit">' + ic('cam', 18) + ' Démarrer une visite</button><p class="xs muted mt8">Nouveau ou ancien point de vente : l’application le reconnaît (photo, position, nom, téléphone) et le crée si besoin.</p>';
 }
 function cPdvs(me) {
   var L = myPdvs(me).slice().sort(function (a, b) { return b.created - a.created; });
-  return '<button class="btn gold mb8" data-a="newpdv">+ Créer un nouveau PDV</button>' +
+  return '<button class="btn gold mb8" data-a="startvisit">' + ic('cam', 18) + ' Démarrer une visite</button><p class="xs muted mb8">Un nouveau point de vente s’enregistre pendant la visite : photo, position, nom et téléphone. L’application reconnaît seule un PDV déjà enregistré (pas de doublon).</p>' +
     '<div class="card list">' + (L.map(function (p) { return '<div class="it" data-a="pdv" data-x="' + p.id + '" style="cursor:pointer"><div style="flex:1"><div class="t">' + esc(p.name) + '</div><div class="xs muted">' + p.code + ' · ' + esc(p.commune) + ' · ' + esc(shortName(p.org)) + (p.lat == null ? ' · sans GPS' : '') + '</div></div><span class="chip ' + (isActive(p) ? '' : pdvStatus(p) === 'Inactif' ? 'n' : 'y') + '">' + pdvStatus(p) + '</span></div>'; }).join('') || '<div class="small muted">Aucun PDV</div>') + '</div>';
 }
 function newPdvSheet() {
@@ -688,7 +693,7 @@ function cVisit(ctx) {
   var p = V.pdv && pdv(V.pdv);
   if (V.step === 1) return bar + '<div class="card"><b>' + esc(p.name) + '</b><div class="xs muted">' + esc(p.code + ' · ' + p.commune) + '</div></div><button class="btn gold" style="padding:22px" data-a="vstartgo">' + ic('clock', 20) + ' Démarrer la visite</button><p class="xs muted mt8">La date et l’heure réelles de début sont enregistrées automatiquement (y compris hors connexion), avec votre identifiant et le PDV. Aucun horaire n’est imposé.</p>';
   if (V.step === 4) return bar + visitVisStep(V) + '<button class="btn mt12" data-a="vnext">Continuer</button>';
-  if (V.step === 0) return bar + '<input class="inp mb8" id="vq" placeholder="Rechercher…" data-ch="vq" value="' + esc(UI.vq || '') + '"><div class="card list">' + ctx.pdvs.filter(function (x) { return !UI.vq || (x.name + x.commune).toLowerCase().indexOf(UI.vq.toLowerCase()) >= 0; }).sort(function (a, b) { return a.name.localeCompare(b.name); }).map(function (x) { return '<div class="it" data-a="vpdv" data-x="' + x.id + '" style="cursor:pointer"><div style="flex:1"><div class="t">' + esc(x.name) + '</div><div class="xs muted">' + esc(x.commune) + '</div></div>›</div>'; }).join('') + '</div>';
+  if (V.step === 0) return bar + (ROLE() === 'commercial' ? visitIdent(V) + '<div class="sec-t">Ou choisissez dans vos PDV</div>' : '') + '<input class="inp mb8" id="vq" placeholder="Rechercher…" data-ch="vq" value="' + esc(UI.vq || '') + '"><div class="card list">' + ctx.pdvs.filter(function (x) { return !UI.vq || (x.name + x.commune).toLowerCase().indexOf(UI.vq.toLowerCase()) >= 0; }).sort(function (a, b) { return a.name.localeCompare(b.name); }).map(function (x) { return '<div class="it" data-a="vpdv" data-x="' + x.id + '" style="cursor:pointer"><div style="flex:1"><div class="t">' + esc(x.name) + '</div><div class="xs muted">' + esc(x.commune) + '</div></div>›</div>'; }).join('') + '</div>';
   if (V.step === 2) { var g = V.gps; var dist = g && !g.err && p.lat != null ? Math.round(haversine(p.lat, p.lng, g.lat, g.lng)) : (g && g.dist != null ? g.dist : null);
     return bar + '<div class="card"><b>' + esc(p.name) + '</b><div class="xs muted">' + p.code + (p.lat == null ? ' · position de référence non enregistrée (sera fixée par cette visite si le GPS est précis)' : '') + '</div></div>' +
     '<label class="photo-drop" style="' + (V.photo ? 'padding:8px' : '') + '">' + (V.photo ? '<img src="' + V.photo + '" alt="Photo du PDV" style="width:100%;height:auto;border-radius:12px;border:0">' : '<div>' + ic('cam', 42) + '</div><b>Prendre la photo du point de vente</b><div class="xs muted">Caméra arrière · photo horodatée automatiquement</div>') +
@@ -1050,7 +1055,7 @@ var A = {
   repcopy: function () { var t = $('#rep_t'); try { navigator.clipboard.writeText(t.value).then(function () { toast('Rapport copié'); }, function () { t.select(); toast('Sélectionnez puis copiez le texte'); }); } catch (e) { t.select(); } },
   csvsales: function () { csv('ventes', [['Vente', 'Date', 'Vendeur', 'PDV', 'Produit', 'Packs', 'Prix/pack (F)', 'Montant (F)', 'Coût cession (F)', 'Reversé (F)', 'Statut', 'Livraison', 'Commercial']].concat([].concat.apply([], S.sales.slice().sort(function (a, b) { return b.ts - a.ts; }).map(function (s) { return s.lines.map(function (l) { return [s.id, dcsv(s.ts), locName(s.seller), (pdv(s.buyer) || {}).name || s.buyer, P(l.sku).name, (l.units / P(l.sku).upp).toString().replace('.', ','), l.price, l.total, Math.round(l.units / P(l.sku).upp * (l.cost || 0)), Math.round(s.amount ? s.reversed * l.total / s.amount : 0), s.status, s.deliv || '', uname(s.agent || s.by)]; }); })))); },
   csvvers: function () { csv('versements', [['Référence', 'Date', 'Acteur', 'Type', 'Montant (F)', 'Mode', 'Réf. transaction', 'Statut', 'Affecté (F)', 'Non affecté (F)']].concat(S.versements.map(function (v) { return [v.id, dcsv(v.ts), shortName(v.org), v.kind || 'versement', v.amount, v.mode, v.docRef || '', v.status, (v.alloc || []).reduce(function (a, x) { return a + x.x; }, 0), v.unallocated || 0]; }))); },
-  csvstock: function () { var locs = ['dir'].concat(COMS().map(function (u) { return 'com:' + u.id; })).concat(ACTORS().map(function (o) { return 'org:' + o.id; }));
+  csvstock: function () { var locs = ['dir'].concat(S.users.filter(function (u) { return u.role === 'GEST' && u.status !== 'inactif'; }).map(function (u) { return 'gst:' + u.id; })).concat(COMS().map(function (u) { return 'com:' + u.id; })).concat(ACTORS().map(function (o) { return 'org:' + o.id; }));
     csv('stocks', [['Emplacement', 'Produit', 'Physique (u)', 'Réservé (u)', 'En attente (u)', 'Disponible (u)', 'Quarantaine (u)', 'Expertise (u)', 'Litige (u)', 'Disponible (pk)']].concat([].concat.apply([], locs.map(function (l) { return PRODUCTS.map(function (p) { return [locName(l), p.name, stockOf(l)[p.sku] || 0, qOf('res', l, p.sku), pendingOut(l, p.sku), avail(l, p.sku), qOf('quar', l, p.sku), qOf('defst', l, p.sku), qOf('lit', l, p.sku), (avail(l, p.sku) / p.upp).toFixed(1).replace('.', ',')]; }); })))); },
   csvledger: function (x) { csv('grand_livre_stock' + (x ? '_' + x.replace(':', '-') : ''), [['Date', 'Emplacement', 'Produit', 'Variation (u)', 'Compartiment', 'Référence', 'Motif', 'Auteur']].concat((S.ledger || []).filter(function (e) { return !x || e.loc === x; }).map(function (e) { return [dcsv(e.ts), locName(e.loc), P(e.sku).name, e.d, e.b, e.ref, e.why, e.by]; }))); },
   csvpdv: function () { csv('pdv', [['Code', 'Nom', 'Type', 'Classe', 'Ville', 'Commune', 'Structure', 'Commercial', 'Statut', 'Licence alcool', 'Latitude', 'Longitude', 'Créé le', 'Dernière vente', 'Dernière visite']].concat(S.pdvs.map(function (p) { return [p.code, p.name, p.type, p.classe, p.city, p.commune, shortName(p.org), uname(p.com), pdvStatus(p), p.alc ? 'oui' : 'non', p.lat == null ? '' : String(p.lat).replace('.', ','), p.lng == null ? '' : String(p.lng).replace('.', ','), dcsv(p.created), dcsv(p.lastSale), dcsv(p.lastVisit)]; }))); },
@@ -1060,15 +1065,18 @@ var A = {
   verok: function (x) { return run('versementConfirm', { id: x }); },
   verko: function (x) { sheet('<h3>Rejeter le versement ' + esc(x) + '</h3><label class="f" for="vk_r">Motif (communiqué à l’acteur)</label><input id="vk_r" class="inp" placeholder="Ex. fonds non reçus sur le compte"><button class="btn red mt12" data-a="verkogo" data-x="' + esc(x) + '">Rejeter</button>'); },
   verkogo: function (x) { return run('versementReject', { id: x, reason: val('vk_r') }); },
-  neworg: function () { sheet('<h3>Nouvelle organisation</h3><label class="f" for="no_n">Raison sociale</label><input id="no_n" class="inp"><div class="grid2"><div><label class="f" for="no_t">Type</label><select id="no_t" class="inp"><option>Distributeur</option><option>Partenaire</option></select></div><div><label class="f" for="no_c">Ville</label><select id="no_c" class="inp">' + Object.keys(CITIES).map(function (c) { return '<option>' + c + '</option>'; }).join('') + '</select></div></div>' +
-    '<label class="f" for="no_m">Commercial BBL responsable</label><select id="no_m" class="inp">' + COMS().map(function (u) { return '<option value="' + u.id + '">' + esc(u.name) + '</option>'; }).join('') + '</select>' +
+  neworg: function () { if (MODE === 'server') { UI.mgr = 'par'; UI.par = 'acc'; UI.acc = null; UI.accF = { role: 'distributeur', ref: 'new' }; toast('Un distributeur ou un partenaire se crée avec son compte, rattachements compris'); return; } // un seul chemin de création (plus de doublon)
+    sheet('<h3>Nouvelle organisation</h3><label class="f" for="no_n">Raison sociale</label><input id="no_n" class="inp"><div class="grid2"><div><label class="f" for="no_t">Type</label><select id="no_t" class="inp"><option>Distributeur</option><option>Partenaire</option></select></div><div><label class="f" for="no_c">Ville</label><select id="no_c" class="inp">' + Object.keys(CITIES).map(function (c) { return '<option>' + c + '</option>'; }).join('') + '</select></div></div>' +
+    '<label class="f" for="no_m">Commercial BBL (supervise son activité)</label><select id="no_m" class="inp">' + optList(comList(), '', '— choisir —') + '</select>' +
+    '<label class="f" for="no_g">Gestionnaire (lui fournit le stock)</label><select id="no_g" class="inp">' + optList(gestList(), '', '— choisir —') + '</select>' +
     '<div class="grid2"><div><label class="f" for="no_cr">Plafond de crédit (F)</label><input id="no_cr" class="inp" inputmode="numeric" value="3000000"></div><div><label class="f" for="no_a">Écart prix de cession / base (F/pk)</label><input id="no_a" class="inp" inputmode="numeric" value="200"></div></div>' +
     '<div class="grid2"><div><label class="f" for="no_v">Objectif volume (pk / 28 j)</label><input id="no_v" class="inp" inputmode="numeric" value="300"></div><div><label class="f" for="no_ca">Objectif CA (F / 30 j)</label><input id="no_ca" class="inp" inputmode="numeric" value="2000000"></div></div>' +
     '<label class="f" for="no_tel">Téléphone</label><input id="no_tel" class="inp" inputmode="tel"><button class="btn gold mt16" data-a="neworggo">Créer</button>'); },
-  neworggo: function () { return run('orgCreate', { name: val('no_n'), type: val('no_t'), city: val('no_c'), com: val('no_m'), credit: val('no_cr'), adj: val('no_a'), volume: val('no_v'), ca: val('no_ca'), phone: val('no_tel') }); },
+  neworggo: function () { return run('orgCreate', { name: val('no_n'), type: val('no_t'), city: val('no_c'), com: val('no_m'), gest: val('no_g'), credit: val('no_cr'), adj: val('no_a'), volume: val('no_v'), ca: val('no_ca'), phone: val('no_tel') }); },
   alok: function (x) { return run('alertResolve', { id: x }, { close: false }); },
   /* commercial */
-  startvisit: function (x) { UI.vq = ''; UI.visit = { step: x ? 1 : 0, pdv: x || null, avail: {}, lines: {}, mode: 'org', vis: { has: null, state: null, deployed: null, items: {}, needs: [] } }; window.scrollTo(0, 0); },
+  startvisit: function (x) { UI.vq = ''; UI.visit = { step: x ? 1 : 0, pdv: x || null, avail: {}, lines: {}, mode: 'org', vis: { has: null, state: null, deployed: null, items: {}, needs: [] }, ident: {} }; window.scrollTo(0, 0);
+    if (!x && ROLE() === 'commercial') captureVisitGPS(); }, // identification du PDV : position capturée dès l'ouverture
   vpdv: function (x) { UI.visit.pdv = x; UI.visit.step = 1; },
   vgps: function () { UI.visit.gps = null; captureVisitGPS(); },
   vcancel: function () { if (UI.visit && UI.visit.started) toast('Visite quittée sans fin : elle apparaîtra comme « visite non terminée » (fin manquante).'); UI.visit = null; },
@@ -1082,7 +1090,7 @@ var A = {
   vfinish: async function () { var V = UI.visit; var lines = Object.keys(V.lines).filter(function (k) { return V.lines[k] > 0; }).map(function (k) { return { sku: k, packs: V.lines[k] }; });
     var er = visitVisCheck(V); if (er) { V.step = 4; return toast(er); }
     var vv = V.vis; var items = Object.keys(vv.items).filter(function (k) { return vv.items[k] > 0; }).map(function (k) { return { ref: k, qty: vv.items[k] }; });
-    var r = await run('visitFinish', { vid: V.vid, pdv: V.pdv, gps: V.gps, photo: true, photoHash: V.photoHash, photoData: photoPayload(V.photo), avail: V.avail, lines: lines, mode: V.mode, pay: V.pay || 'Espèces', result: V.result, comment: val('v_com'),
+    var r = await run('visitFinish', { vid: V.vid, pdv: V.pdv, gps: V.gps, photo: true, photoHash: V.photoHash, phash: V.phash, photoData: photoPayload(V.photo), avail: V.avail, lines: lines, mode: V.mode, pay: V.pay || 'Espèces', result: V.result, comment: val('v_com'),
       ts: V.startTs, startTs: V.startTs, endTs: Date.now(), opId: 'OP-' + V.vid + '-F',
       vis: { has: vv.has, state: vv.has === 'oui' ? vv.state : null, deployed: vv.deployed, items: vv.deployed === 'oui' ? items : [], needs: vv.needs },
       depPhoto: vv.deployed === 'oui' && !!V.depPhoto, depPhotoHash: V.depHash, depPhotoData: vv.deployed === 'oui' ? photoPayload(V.depPhoto) : undefined });
@@ -1114,7 +1122,9 @@ var A = {
   pwgo: async function () { var n = $('#pw_n').value, c = $('#pw_c').value; if (n.length < 10) return toast('10 caractères minimum'); if (n !== c) return toast('La confirmation ne correspond pas');
     try { await api('password', { old: $('#pw_o').value, password: n }); ME.mustChange = false; closeSheet(); toast('Mot de passe modifié'); } catch (e) { toast(e.message); } },
   logout: async function () { try { await api('logout', {}); } catch (e) { } try { if (ME) { localStorage.removeItem('bbl_cache_' + ME.login); localStorage.removeItem('bbl_last_me'); } } catch (e) { } ME = null; S = null; closeSheet(); renderLogin(); },
-  accnew: async function () { try { var r = await api('admin/users', { action: 'create', login: val('ac_l'), display: val('ac_d'), role: val('ac_r'), ref: val('ac_ref') }); UI.acc = r.users; UI.accL = UI.accD = ''; if (r.state) applyServer(r);
+  accnew: async function () { var f = keepAccF(); var role = f.role; var ref = f.ac_ref || (PERSO_FICHE[role] || role === 'distributeur' || role === 'partenaire' ? 'new' : '');
+    var fiche = { name: role === 'distributeur' || role === 'partenaire' ? f.ac_fn : f.ac_d, city: f.ac_city, zone: f.ac_zone, phone: f.ac_tel, pf: f.ac_pf, com: f.ac_com, gest: f.ac_gest, partner: f.ac_pt };
+    try { var r = await api('admin/users', { action: 'create', login: f.ac_l, display: f.ac_d, role: role, ref: ref, fiche: fiche }); UI.acc = r.users; UI.accF = { role: role, ref: 'new' }; if (r.state) applyServer(r);
       sheet('<h3>Compte créé</h3><p class="small">Transmettez ces informations à <b>' + esc(r.created.display) + '</b> par un canal sûr. Le mot de passe ne sera plus affiché.</p><div class="pass mt12"><div class="n">IDENTIFIANT</div><div class="p">' + esc(r.created.login) + '</div><div class="n mt8">MOT DE PASSE PROVISOIRE</div><div class="p" style="letter-spacing:.06em">' + esc(r.password) + '</div></div>'); }
     catch (e) { toast(e.message); } },
   accpw: async function (x) { try { var r = await api('admin/users', { action: 'reset', id: +x }); UI.acc = r.users; sheet('<h3>Mot de passe réinitialisé</h3><div class="pass mt12"><div class="n">NOUVEAU MOT DE PASSE PROVISOIRE</div><div class="p">' + esc(r.password) + '</div></div><p class="xs muted mt8">Toutes les sessions de ce compte ont été fermées.</p>'); } catch (e) { toast(e.message); } },
@@ -1145,13 +1155,15 @@ document.addEventListener('change', function (e) {
   if (k === 'accedrole') { UI.accEdit.role = el.value; renderSheet(); return; }
   if (k === 'hf') UI.hf = el.value; if (k === 'hdate') { UI.hfrom = val('h_from'); UI.hto = val('h_to'); }
   if (k === 'rptf') { UI.rptf = UI.rptf || {}; UI.rptf[el.dataset.x] = el.value; }
-  if (k === 'vphoto' && el.files[0]) { readPhoto(el.files[0], pdv(UI.visit.pdv).name, function (d, h) { UI.visit.photo = d; UI.visit.photoHash = h; render(); }); return; }
+  if (k === 'vphoto' && el.files[0]) { readPhoto(el.files[0], pdv(UI.visit.pdv).name, function (d, h, ph) { UI.visit.photo = d; UI.visit.photoHash = h; UI.visit.phash = ph; render(); }); return; }
+  if (k === 'vidphoto' && el.files[0]) { keepIdent(); readPhoto(el.files[0], 'Nouveau point de vente', function (d, h, ph) { var V = UI.visit; V.photo = d; V.photoHash = h; V.phash = ph; V.match = null; render(); }); return; }
   if (k === 'dfphoto' && el.files[0]) { keepDf(); readPhoto(el.files[0], 'Défectueux · ' + locName(UI.defLoc), function (d, h) { UI.dfp.photo = d; UI.dfp.hash = h; sheet(defDeclareSheet); }); return; }
   if (k === 'mvsel') { UI.sel = UI.sel || {}; UI.sel[el.dataset.x] = el.checked; }
   if (k === 'rqkind') { UI.rq.kind = el.value; renderSheet(); return; }
   if (k === 'dff') { UI.dff[el.dataset.x] = el.dataset.x === 'per' ? +el.value : el.value; }
   if (k === 'npcity') { keepNp(); sheet(newPdvSheet); return; }
-  if (k === 'accrole') { UI.accRole = el.value; UI.accL = val('ac_l'); UI.accD = val('ac_d'); }
+  if (k === 'accrole') { var af = keepAccF(); af.role = el.value; af.ref = 'new'; af.ac_ref = ''; }
+  if (k === 'accref') { var af2 = keepAccF(); af2.ref = el.value; }
   if (k === 'importjson' && el.files[0]) { var fr = new FileReader(); fr.onload = function () { try { var st = migrate(JSON.parse(fr.result)); if (!st || !st.moves) throw new Error('format'); safeBackup('avant_import', JSON.stringify(S)); bindState(st); saveLocal(); closeSheet(); render(); toast('Sauvegarde restaurée'); } catch (x) { toast('Fichier de sauvegarde invalide'); } }; fr.readAsText(el.files[0]); return; }
   if (k === 'srvrestore' && el.files[0]) { var fr2 = new FileReader(); fr2.onload = async function () { try { var j = JSON.parse(fr2.result); var r = await api('admin/restore', { data: j.state || j }); applyServer(r); UI.bak = null; render(); toast('Données restaurées (version ' + r.v + ')'); } catch (x) { toast(x.message || 'Fichier invalide'); } }; fr2.readAsText(el.files[0]); return; }
   if (MODE === 'local') saveLocal(); render();

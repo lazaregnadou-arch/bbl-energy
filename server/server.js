@@ -96,11 +96,15 @@ function setPassword(id, pw, mustChange) { const salt = crypto.randomBytes(16).t
 function revokeDevices(userId, why) { const u = db.prepare('SELECT login FROM users WHERE id=?').get(userId); if (!u) return;
   const n = db.prepare("DELETE FROM login_fail WHERE k LIKE ? ESCAPE '\\' OR k LIKE ? ESCAPE '\\'").run('dev:' + u.login.replace(/[\\%_]/g, '\\$&') + '|%', 'pd:' + u.login.replace(/[\\%_]/g, '\\$&') + '|%').changes;
   if (n) console.log(new Date().toISOString(), 'Appareils de confiance révoqués', u.login, '(' + why + ')'); }
-function createUser(login, display, role, ref) {
+function checkLogin(login, role) {
   login = String(login || '').trim().toLowerCase();
   if (!/^[a-z0-9._-]{3,40}$/.test(login)) throw biz('Identifiant invalide (3 à 40 caractères : lettres, chiffres, point, tiret).');
   if (!ROLES.includes(role)) throw biz('Profil invalide.');
   if (db.prepare('SELECT 1 FROM users WHERE login=?').get(login)) throw biz('Cet identifiant existe déjà.');
+  return login;
+}
+function createUser(login, display, role, ref) {
+  login = checkLogin(login, role);
   const pw = newPassword(), salt = crypto.randomBytes(16).toString('hex');
   const r = db.prepare('INSERT INTO users(login,display,role,ref,salt,hash,active,must_change,created) VALUES(?,?,?,?,?,?,1,1,?)').run(login, String(display || login).slice(0, 60), role, String(ref), salt, scrypt(pw, salt), Date.now());
   return { id: Number(r.lastInsertRowid), login, password: pw };
@@ -163,7 +167,7 @@ if (flag('--init')) {
     add('koffi', 'Koffi N’Guessan', 'commercial', 'com1'); add('awa', 'Awa Traoré', 'commercial', 'com2');
     add('adjame', 'Dépôt Adjamé Plus', 'distributeur', 'd1'); add('gbeke', 'Gbêkê Distribution', 'distributeur', 'd2');
     add('ivoireboissons', 'Réseau Ivoire Boissons', 'partenaire', 'p1'); add('serge', 'Serge Kouadio', 'cdi', 'ci1');
-    add('directeur', 'Directeur Général', 'dg', 'dg1'); add('daf.bbl', 'Directeur Administratif et Financier', 'daf', 'daf1'); add('communication', 'Responsable Communication', 'rcom', 'rcom1');
+    add('directeur', 'Directeur Général', 'dg', 'dg1'); add('daf.bbl', 'Directeur Administratif et Financier', 'daf', 'daf1'); add('communication', 'Directrice Communication', 'rcom', 'rcom1');
     add('gest.senior', 'Gestionnaire Senior', 'gsenior', 'gs1'); add('gest.abidjan', 'Gestionnaire Abidjan', 'gest', 'g1'); add('gest.interieur', 'Gestionnaire Intérieur', 'gest', 'g2');
     E.bindState(STATE); const pdvId = STATE.session.pdv; add('pdv.test', (STATE.pdvs.find(p => p.id === pdvId) || {}).name || 'PDV test', 'pdv', pdvId);
   }
@@ -191,7 +195,7 @@ if (AUTO_INIT) {
     const made = [];
     [['koffi', 'Koffi N’Guessan', 'commercial', 'com1'], ['awa', 'Awa Traoré', 'commercial', 'com2'], ['adjame', 'Dépôt Adjamé Plus', 'distributeur', 'd1'], ['gbeke', 'Gbêkê Distribution', 'distributeur', 'd2'],
       ['ivoireboissons', 'Réseau Ivoire Boissons', 'partenaire', 'p1'], ['serge', 'Serge Kouadio', 'cdi', 'ci1'], ['directeur', 'Directeur Général', 'dg', 'dg1'], ['daf.bbl', 'Directeur Administratif et Financier', 'daf', 'daf1'],
-      ['communication', 'Responsable Communication', 'rcom', 'rcom1'], ['gest.senior', 'Gestionnaire Senior', 'gsenior', 'gs1'], ['gest.abidjan', 'Gestionnaire Abidjan', 'gest', 'g1'], ['gest.interieur', 'Gestionnaire Intérieur', 'gest', 'g2']]
+      ['communication', 'Directrice Communication', 'rcom', 'rcom1'], ['gest.senior', 'Gestionnaire Senior', 'gsenior', 'gs1'], ['gest.abidjan', 'Gestionnaire Abidjan', 'gest', 'g1'], ['gest.interieur', 'Gestionnaire Intérieur', 'gest', 'g2']]
       .forEach(([l, disp, r, ref]) => { if (l !== login && refExists(r, ref)) { const t = createUser(l, disp, r, ref); setPassword(t.id, process.env.RECETTE_TEST_PASSWORD, false); made.push(l); } });
     log('Comptes de test de RECETTE créés (mot de passe commun défini dans RECETTE_TEST_PASSWORD) : ' + made.join(', '));
   }
@@ -200,6 +204,8 @@ if (flag('--reset-password')) { const l = opt('--reset-password'); const u = db.
   const pw = newPassword(); setPassword(u.id, pw, true); db.prepare('DELETE FROM sessions WHERE user_id=?').run(u.id); db.prepare('UPDATE users SET active=1 WHERE id=?').run(u.id); console.log('Nouveau mot de passe provisoire pour ' + l + ' : ' + pw); process.exit(0); }
 if (!loadState()) { console.error('Base vide : relancez avec --init'); process.exit(1); }
 E.bindState(STATE);
+// libellé du profil communication (schéma 73) : seul le nom affiché d'origine est renommé
+db.prepare("UPDATE users SET display='Directrice Communication' WHERE role='rcom' AND display='Responsable Communication'").run();
 
 /* ---------- Sauvegardes automatiques (fichiers .json.gz) ---------- */
 const BK_DIR = path.join(DATA_DIR, 'backups'); fs.mkdirSync(BK_DIR, { recursive: true });
@@ -369,15 +375,24 @@ function send(req, res, code, body, type, extra) {
 const err = (req, res, code, msg) => send(req, res, code, { error: msg });
 function readBody(req, limit) { return new Promise((ok, ko) => { let n = 0; const chunks = []; req.on('data', c => { n += c.length; if (n > limit) { ko(biz('Requête trop volumineuse.')); req.destroy(); } else chunks.push(c); });
   req.on('end', () => { try { ok(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); } catch (e) { ko(biz('Données illisibles.')); } }); req.on('error', ko); }); }
-function refLabel(role, ref) { E.bindState(STATE); const S = STATE;
+function refLabel(role, ref) { E.bindState(STATE); const S = STATE; const z = x => x && x.zone ? ' · zone : ' + x.zone : '';
   if (role === 'manager') return 'National';
-  if (role === 'gest') { const u = S.users.find(x => x.id === ref); const p = u && (S.portfolios || []).find(x => x.id === u.pf); return u ? u.name + ' · portefeuille ' + (p ? p.name : 'non attribué') : '⚠ introuvable'; }
-  if (STAFF_ROLE[role]) return 'National · ' + ((S.users.find(x => x.id === ref) || {}).name || ref); if (role === 'commercial' || role === 'cdi') { const u = S.users.find(x => x.id === ref); return u ? u.name + (role === 'cdi' ? ' · ' + ((S.orgs.find(o => o.id === u.org) || {}).name || u.org) : '') : '⚠ introuvable'; }
-  if (role === 'pdv') { const p = S.pdvs.find(x => x.id === ref); return p ? p.name + ' · ' + p.code : '⚠ introuvable'; } const o = S.orgs.find(x => x.id === ref); return o ? o.name : '⚠ introuvable'; }
+  if (role === 'gest') { const u = S.users.find(x => x.id === ref); const p = u && (S.portfolios || []).find(x => x.id === u.pf); return u ? u.name + ' · portefeuille ' + (p ? p.name : 'non attribué') + z(u) : '⚠ introuvable'; }
+  if (STAFF_ROLE[role]) { const u = S.users.find(x => x.id === ref); return 'National' + z(u); }
+  if (role === 'commercial') { const u = S.users.find(x => x.id === ref); if (!u) return '⚠ introuvable'; const n = S.orgs.filter(o => o.com === u.id).length; return (u.city || '') + z(u) + ' · ' + n + ' structure(s) supervisée(s)' + (u.status === 'inactif' ? ' · fiche archivée' : ''); }
+  if (role === 'cdi') { const u = S.users.find(x => x.id === ref); return u ? u.name + ' · ' + ((S.orgs.find(o => o.id === u.org) || {}).name || u.org) : '⚠ introuvable'; }
+  if (role === 'pdv') { const p = S.pdvs.find(x => x.id === ref); return p ? p.name + ' · ' + p.code : '⚠ introuvable'; }
+  const o = S.orgs.find(x => x.id === ref); if (!o) return '⚠ introuvable';
+  const c = S.users.find(u => u.id === o.com); const pf = (S.portfolios || []).find(p => p.id === o.pf); const gs = S.users.filter(u => u.role === 'GEST' && u.status !== 'inactif' && o.pf && u.pf === o.pf).map(u => u.name);
+  return o.name + z(o) + ' · commercial BBL : ' + (c ? c.name : '⚠ aucun') + ' · gestionnaire : ' + (gs.length ? gs.join(', ') : '⚠ aucun') + (pf ? ' (' + pf.name + ')' : ''); }
+/* fiche de chaque compte, pour la fiche détaillée du DCM (consultation et modification) */
+function ficheOf(role, ref) { const S = STATE; const u = S.users.find(x => x.id === ref); if (u) return { kind: 'user', id: u.id, name: u.name, zone: u.zone || '', phone: u.phone || '', city: u.city || '', pf: u.pf || null, status: u.status || 'actif' };
+  const o = S.orgs.find(x => x.id === ref); if (o) return { kind: 'org', id: o.id, name: o.name, zone: o.zone || '', phone: o.phone || '', city: o.city || '', com: o.com || null, pf: o.pf || null, partner: o.partner || null, type: o.type };
+  const p = S.pdvs.find(x => x.id === ref); if (p) return { kind: 'pdv', id: p.id, name: p.name, city: p.city, phone: p.phone, code: p.code }; return null; }
 function refExists(role, ref) { const S = STATE; if (role === 'manager') return S.users.some(u => u.id === ref && u.role === 'MGR');
   if (STAFF_ROLE[role]) return S.users.some(u => u.id === ref && u.role === STAFF_ROLE[role]); if (role === 'commercial') return S.users.some(u => u.id === ref && u.role === 'COM'); if (role === 'cdi') return S.users.some(u => u.id === ref && u.role === 'CDI');
   if (role === 'pdv') return S.pdvs.some(p => p.id === ref); const o = S.orgs.find(x => x.id === ref); return !!o && o.type === (role === 'distributeur' ? 'Distributeur' : 'Partenaire'); }
-const usersList = () => db.prepare('SELECT id, login, display, role, ref, active, last_login FROM users ORDER BY role, display').all().map(u => ({ id: u.id, login: u.login, display: u.display, role: u.role, ref: u.ref, active: !!u.active, lastLogin: u.last_login, refLabel: refLabel(u.role, u.ref) }));
+const usersList = () => db.prepare('SELECT id, login, display, role, ref, active, last_login FROM users ORDER BY role, display').all().map(u => ({ id: u.id, login: u.login, display: u.display, role: u.role, ref: u.ref, active: !!u.active, lastLogin: u.last_login, refLabel: refLabel(u.role, u.ref), fiche: ficheOf(u.role, u.ref) }));
 
 /* ---------- Journal des accès refusés et des changements d'habilitation (table « commands », non modifiable depuis l'application) ---------- */
 function denied(user, what, ip, why) {
@@ -438,7 +453,7 @@ async function generateReport(spec, key, opts) {
   const id = 'RPT-' + crypto.randomBytes(6).toString('hex').toUpperCase(); const isRcom = spec.scope.kind === 'rcom';
   db.prepare('INSERT INTO reports(id,key,type,scope_kind,scope_id,period_from,period_to,generated,status,data,text_initial,text_current,actions,writer,versions,parent) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
     .run(id, key, spec.type, spec.scope.kind, String(spec.scope.id), spec.from, spec.to, t, isRcom ? 'transmis' : 'généré', JSON.stringify(b.data), w.text, w.text, JSON.stringify(b.data.actions), w.by, '[]', opts.parent || null);
-  if (isRcom) { // la Responsable Communication reçoit directement son rapport dédié à 08h00 (21.15) ; aucun envoi aux acteurs terrain
+  if (isRcom) { // la Directrice Communication reçoit directement son rapport dédié à 08h00 (21.15) ; aucun envoi aux acteurs terrain
     const rc = db.prepare("SELECT id FROM users WHERE role='rcom' AND active=1").all(); rc.forEach(u => db.prepare('INSERT OR IGNORE INTO report_reads(report_id,user_id,sent,role) VALUES(?,?,?,?)').run(id, u.id, t, 'destinataire'));
     db.prepare('UPDATE reports SET shared=?, shared_by=? WHERE id=?').run(t, 'Planificateur', id); }
   return id;
@@ -614,6 +629,15 @@ async function api(req, res, route, url) {
       log('ERREUR', cmd, e.stack); return err(req, res, 500, 'Erreur technique : l’opération a été annulée, aucune donnée n’a été modifiée.');
     }
   }
+  /* visite : ce point de vente est-il déjà enregistré ? Recherche sur l'ensemble des PDV (y compris ceux d'un autre commercial), réponse réduite au strict nécessaire */
+  if (route === 'pdv-match' && req.method === 'POST') {
+    if (user.role !== 'commercial') { denied(user, 'pdv-match', ip, 'réservé au commercial BBL'); return err(req, res, 403, 'Réservé au commercial BBL.'); }
+    const b = await readBody(req, 10e3); E.bindState(STATE);
+    const matches = E.pdvMatch({ name: String(b.name || '').slice(0, 80), tel: String(b.tel || '').slice(0, 30), lat: b.lat, lng: b.lng, phash: String(b.phash || '').slice(0, 16) })
+      .map(c => c.com === user.ref ? { id: c.id, code: c.code, name: c.name, commune: c.commune, d: c.d, level: c.level, reasons: c.reasons, mine: true }
+        : { id: null, code: c.code, name: c.name, commune: c.commune, d: c.d, level: c.level, reasons: c.reasons, mine: false });
+    return send(req, res, 200, { matches });
+  }
   if (route === 'portfolios' || route.startsWith('portfolios/')) return portfolioApi(req, res, user, route === 'portfolios' ? '' : decodeURIComponent(route.slice(11)), ip);
   if (route.startsWith('export/')) return exportApi(req, res, user, decodeURIComponent(route.slice(7)), ip);
   if (route === 'reports' || route.startsWith('reports/')) return await reportsApi(req, res, user, route === 'reports' ? '' : route.slice(8), ip);
@@ -631,11 +655,39 @@ async function api(req, res, route, url) {
     if (sub === 'users' && req.method === 'POST') {
       const b = await readBody(req, 10e3); let extra = {};
       if (b.action === 'create') {
-        if (!refExists(b.role, b.ref)) throw biz('Périmètre invalide pour ce profil.');
-        const u = createUser(b.login, b.display || refLabel(b.role, b.ref), b.role, b.ref);
-        if (b.role === 'pdv') execute(user, 'pdvConnect', { pdv: b.ref, on: true }, ip);
-        habLog(user, 'Compte créé ' + u.login + ' : profil ' + b.role + ', périmètre ' + b.ref + ' (' + refLabel(b.role, b.ref) + ')', ip);
-        extra = { created: { login: u.login, display: b.display || refLabel(b.role, b.ref) }, password: u.password };
+        // tout se règle à la création : la fiche de la personne ou de la structure est créée en même temps que le compte (plus de fiche en double)
+        checkLogin(b.login, b.role); const f = b.fiche && typeof b.fiche === 'object' ? b.fiche : {}; let ref = String(b.ref || ''); const display = String(b.display || f.name || '').trim();
+        const NATIONAL_FICHE = { manager: 'MGR', dg: 'DG', daf: 'DAF', rcom: 'RCOM' };
+        if (NATIONAL_FICHE[b.role] && (!ref || ref === 'new')) ref = (STATE.users.find(x => x.role === NATIONAL_FICHE[b.role]) || {}).id || '';
+        else if (!ref || ref === 'new') {
+          const name = String(f.name || display).trim(); if (!name) throw biz('Nom obligatoire.');
+          if (b.role === 'commercial') ref = execute(user, 'commercialCreate', { name, city: f.city, zone: f.zone, phone: f.phone, visites: f.visites, uniques: f.uniques, nouveaux: f.nouveaux, ca: f.ca }, ip).id;
+          else if (b.role === 'gest' || b.role === 'gsenior') { if (b.role === 'gest' && !f.pf) throw biz('Portefeuille obligatoire pour un gestionnaire.'); ref = execute(user, 'staffCreate', { kind: b.role === 'gest' ? 'GEST' : 'GSEN', name, pf: f.pf, zone: f.zone, phone: f.phone }, ip).id; }
+          else if (b.role === 'distributeur' || b.role === 'partenaire') ref = execute(user, 'orgCreate', { type: b.role === 'distributeur' ? 'Distributeur' : 'Partenaire', name, city: f.city, zone: f.zone, phone: f.phone, com: f.com, gest: f.gest, partner: f.partner }, ip).id;
+          else throw biz('Choisissez le périmètre de ce compte.');
+        } else if ((b.role === 'distributeur' || b.role === 'partenaire') && refExists(b.role, ref)) {
+          // structure existante : ses deux rattachements (commercial BBL et gestionnaire) sont obligatoires
+          if (f.com || f.gest) execute(user, 'orgLinks', { org: ref, com: f.com, gest: f.gest }, ip);
+          const o = STATE.orgs.find(x => x.id === ref); E.bindState(STATE);
+          if (!o.com || !STATE.users.some(u => u.id === o.com && u.role === 'COM' && u.status !== 'inactif') || !o.pf || !STATE.users.some(u => u.role === 'GEST' && u.status !== 'inactif' && u.pf === o.pf)) throw biz('Cette structure doit être rattachée à un commercial BBL et à un gestionnaire : choisissez-les.');
+        }
+        if (!refExists(b.role, ref)) throw biz('Périmètre invalide pour ce profil.');
+        if (['commercial', 'gest', 'gsenior'].includes(b.role)) { const other = db.prepare('SELECT login FROM users WHERE role=? AND ref=?').get(b.role, ref); if (other) throw biz('Cette personne a déjà un compte (' + other.login + ').'); }
+        const u = createUser(b.login, display || refLabel(b.role, ref), b.role, ref);
+        if (b.role === 'pdv') execute(user, 'pdvConnect', { pdv: ref, on: true }, ip);
+        habLog(user, 'Compte créé ' + u.login + ' : profil ' + b.role + ', périmètre ' + ref + ' (' + refLabel(b.role, ref) + ')', ip);
+        extra = { created: { login: u.login, display: display || refLabel(b.role, ref) }, password: u.password };
+      } else if (b.action === 'delete') { // suppression d'un compte : DCM uniquement, jamais son propre compte ni le dernier DCM ; l'historique métier est conservé
+        const t = db.prepare('SELECT * FROM users WHERE id=?').get(+b.id); if (!t) throw biz('Compte introuvable.'); if (t.id === user.id) throw biz('Vous ne pouvez pas supprimer votre propre compte.');
+        if (t.role === 'manager' && !db.prepare("SELECT 1 FROM users WHERE role='manager' AND active=1 AND id<>?").get(t.id)) throw biz('Impossible de supprimer le dernier compte DCM.');
+        const shared = db.prepare('SELECT 1 FROM users WHERE role=? AND ref=? AND id<>?').get(t.role, t.ref, t.id);
+        if (['commercial', 'gest', 'gsenior'].includes(t.role) && !shared) execute(user, 'ficheArchive', { id: t.ref, force: !!b.force }, ip);
+        if (t.role === 'pdv' && !shared) execute(user, 'pdvConnect', { pdv: t.ref, on: false }, ip);
+        revokeDevices(t.id, 'compte supprimé'); db.prepare('DELETE FROM sessions WHERE user_id=?').run(t.id); db.prepare('DELETE FROM users WHERE id=?').run(t.id);
+        habLog(user, 'Compte supprimé ' + t.login + ' (profil ' + t.role + ', périmètre ' + t.ref + ') : sessions fermées, historique conservé', ip);
+      } else if (b.action === 'rename') {
+        const t = db.prepare('SELECT * FROM users WHERE id=?').get(+b.id); if (!t) throw biz('Compte introuvable.'); const d = String(b.display || '').trim().slice(0, 60); if (!d) throw biz('Nom affiché obligatoire.');
+        if (d !== t.display) { db.prepare('UPDATE users SET display=? WHERE id=?').run(d, t.id); habLog(user, 'Compte ' + t.login + ' : nom affiché « ' + t.display + ' » → « ' + d + ' »', ip); }
       } else if (b.action === 'reset') {
         const t = db.prepare('SELECT * FROM users WHERE id=?').get(+b.id); if (!t) throw biz('Compte introuvable.'); if (t.id === user.id) throw biz('Utilisez « Changer mon mot de passe ».');
         const pw = newPassword(); setPassword(t.id, pw, true); db.prepare('DELETE FROM sessions WHERE user_id=?').run(t.id); habLog(user, 'Mot de passe réinitialisé : ' + t.login + ' (sessions fermées)', ip); extra = { password: pw };

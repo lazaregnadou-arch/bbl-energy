@@ -105,7 +105,7 @@ function visDots(a) {
   var late = L.filter(function (d) { return d.status === 'en attente' && now() - d.ts >= 7 * DAY; });
   var flt = UI.dotf || 'tous'; var shown = L.filter(function (d) { return flt === 'tous' || (flt === 'attente' ? d.status === 'en attente' : flt === 'rejet' ? d.status.indexOf('rejet') === 0 : d.status === 'approuvée'); });
   return (toMe.length ? '<div class="card flat" style="border-color:#f1c27a;background:#fff8ea"><b class="small">📦 ' + toMe.length + ' dotation(s) à approuver ou rejeter</b><div class="xs muted">Tant que vous n’avez pas approuvé, les supports restent réservés chez l’expéditeur et ne sont pas dans votre stock.</div></div><div class="card list">' + toMe.map(function (d) { return dotRow(d, a); }).join('') + '</div>' : '') +
-    (late.length && NATIONAL_ROLES[a.role] ? '<div class="note mb8" style="background:#FBE9E7;border-color:#B83227">' + late.length + ' dotation(s) sans réponse depuis 7 jours ou plus : alerte envoyée à la Responsable Communication, au DG, au DCM et au bénéficiaire. Aucun accord automatique.</div>' : '') +
+    (late.length && NATIONAL_ROLES[a.role] ? '<div class="note mb8" style="background:#FBE9E7;border-color:#B83227">' + late.length + ' dotation(s) sans réponse depuis 7 jours ou plus : alerte envoyée à la Directrice Communication, au DG, au DCM et au bénéficiaire. Aucun accord automatique.</div>' : '') +
     (my && a.role !== 'cdi' ? '<button class="btn gold mb8" data-a="visdotform">' + (a.role === 'rcom' ? 'Nouvelle dotation' : 'Nouvelle affectation') + '</button>' : '') +
     '<div class="seg mb8" style="font-size:12px">' + [['tous', 'Toutes'], ['attente', 'En attente'], ['ok', 'Approuvées'], ['rejet', 'Rejetées']].map(function (x) { return '<button class="' + (flt === x[0] ? 'on' : '') + '" data-a="dotf" data-x="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>' +
     '<div class="card list">' + (shown.slice(0, 80).map(function (d) { return dotRow(d, a); }).join('') || '<div class="small muted">Aucune dotation</div>') + '</div>' +
@@ -250,7 +250,7 @@ function vNational() {
   if (!tabs.some(function (t) { return t[0] === UI.nat; })) UI.nat = tabs[0][0];
   var al = r === 'rcom' ? [] : computeAlerts();
   var V = { vis: visModule, rpt: reportsPanel, hours: function () { return hoursPanel(); }, dash: mDash, bi: mBI, fin: mFin, comm: mComm, stock: mStock, map: mMap }[UI.nat];
-  var sub = { dg: 'Directeur Général · vue nationale 360° (validations métier selon circuits)', daf: 'DAF · consultation nationale finance, stocks et visibilité', rcom: 'Responsable Communication · visibilité commerciale nationale' }[r];
+  var sub = { dg: 'Directeur Général · vue nationale 360° (validations métier selon circuits)', daf: 'DAF · consultation nationale finance, stocks et visibilité', rcom: 'Directrice Communication · visibilité commerciale nationale' }[r];
   return brandHdr(sub, bell(r)) + '<main>' + '<div class="tabs" role="tablist">' + tabs.map(function (t) { return '<button role="tab" class="' + (UI.nat === t[0] ? 'on' : '') + '" data-a="tab" data-x="nat:' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div>' +
     (r !== 'rcom' && UI.nat !== 'vis' && UI.nat !== 'rpt' && UI.nat !== 'hours' ? '<div class="note mb8">Consultation : les actions de validation et de modification restent réservées aux profils habilités ; le serveur refuse toute opération non autorisée.</div>' : '') + V(al) + '</main>';
 }
@@ -271,12 +271,15 @@ function exportLinks(c) {
 function vGest() {
   var c = gestCtx(); var tabs = [['dash', 'Tableau de bord'], ['actors', 'Acteurs'], ['sales', 'Ventes & livraisons'], ['stock', 'Stocks'], ['fin', 'Finances'], ['hours', 'Horaires'], ['rpt', 'Rapports']];
   if (!tabs.some(function (t) { return t[0] === UI.gst; })) UI.gst = 'dash';
-  var sub = c.senior ? 'Gestionnaire Senior · consultation nationale (lecture seule)' : 'Gestionnaire · portefeuille ' + (c.pf ? c.pf.name : 'non attribué') + ' (lecture seule)';
+  var sub = c.senior ? 'Gestionnaire Senior · consultation nationale (lecture seule)' : 'Gestionnaire · portefeuille ' + (c.pf ? c.pf.name : 'non attribué');
+  var todoN = c.senior ? 0 : S.moves.filter(function (m) { return m.from === 'gst:' + c.a.ref && m.status === 'en attente' && m.type !== T_ADJ; }).length;
+  if (todoN) tabs = tabs.map(function (t) { return t[0] === 'stock' ? ['stock', 'Stocks <span class="chip y" style="padding:0 6px">' + todoN + '</span>'] : t; });
   var body;
   if (!c.senior && !c.pf) body = '<div class="card"><b>Aucun portefeuille ne vous est attribué.</b><p class="small muted mt8">Le DCM doit vous rattacher à un portefeuille. Aucune donnée n’est affichée en attendant.</p></div>';
   else body = ({ dash: gDash, actors: gActors, sales: gSales, stock: gStock, fin: gFin, hours: function () { return hoursPanel(); }, rpt: function () { return reportsPanel(); } }[UI.gst])(c);
   return brandHdr(sub, bell(notifKeysOf(c.a)[0])) + '<main><div class="tabs" role="tablist">' + tabs.map(function (t) { return '<button role="tab" class="' + (UI.gst === t[0] ? 'on' : '') + '" data-a="tab" data-x="gst:' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div>' +
-    '<div class="note mb8">Consultation uniquement : aucune création, modification, validation, annulation, régularisation ni paiement. Toute tentative est refusée et journalisée par le serveur.</div>' + body + '</main>';
+    '<div class="note mb8">' + (c.senior ? 'Consultation uniquement : aucune création, modification, validation, annulation, régularisation ni paiement. Toute tentative est refusée et journalisée par le serveur.'
+      : 'Vous gérez votre stock : vous le recevez du Dépôt BBL et vous approvisionnez les commerciaux, distributeurs et partenaires de votre portefeuille. Le reste (finances, contrats, validations du DCM) est en consultation.') + '</div>' + body + '</main>';
 }
 function gSum(c) { if (!c.senior) return portfolioSummary(c.pf.id); var s = portfolioSummary(null); var ids = gestOrgs(c).map(function (o) { return o.id; }); s.orgs = s.orgs.filter(function (r) { return ids.indexOf(r.id) >= 0; });
   ['pdvs', 'ca30', 'packs30', 'enc30', 'due', 'overdue', 'commDue', 'commPaid', 'stockPacks'].forEach(function (k) { s.totals[k] = s.orgs.reduce(function (a, r) { return a + r[k]; }, 0); }); return s; }
@@ -297,8 +300,27 @@ function gSales(c) { var ids = gestOrgs(c).map(function (o) { return 'org:' + o.
     '<div class="sec-t">Livraisons et mouvements</div><div class="card list">' + (moves.map(function (m) { return '<div class="it" style="padding:6px 0"><div class="small" style="flex:1">' + esc(m.type) + ' · ' + esc(m.id) + '<div class="xs muted">' + dt(m.ts) + ' · ' + esc(locName(m.from)) + ' → ' + esc(locName(m.to)) + '</div></div><span class="chip ' + (ST_CHIP[m.status] || 'n') + '">' + esc(m.status) + '</span></div>'; }).join('') || '<div class="small muted">Aucun mouvement</div>') + '</div>';
 }
 function gStock(c) { var orgs = gestOrgs(c);
-  return gestFilters(c) + '<div class="card" style="overflow-x:auto"><table class="tbl" style="white-space:nowrap"><tr><th>Structure</th>' + PRODUCTS.map(function (p) { return '<th style="text-align:right">' + esc(p.short) + '</th>'; }).join('') + '</tr>' +
-    orgs.map(function (o) { var l = 'org:' + o.id; return '<tr><td>' + esc(shortName(o.id)) + '</td>' + PRODUCTS.map(function (p) { var u = avail(l, p.sku); return '<td style="text-align:right;color:' + (u ? 'inherit' : '#B83227') + '">' + fmtN(u / p.upp) + '</td>'; }).join('') + '</tr>'; }).join('') + '</table><p class="xs muted mt8">Disponible en packs (stock − réservé − demandes en attente).</p></div>';
+  // commerciaux BBL qui suivent les structures du périmètre (même portefeuille) : leur stock est visible en consultation
+  var coms = orgs.map(function (o) { return o.com; }).filter(function (x, i, a) { return x && a.indexOf(x) === i && user(x); });
+  var low = (S.params.lowPacks || 0);
+  var row = function (label, l, sub) { var tot = PRODUCTS.reduce(function (a, p) { return a + avail(l, p.sku) / p.upp; }, 0);
+    return '<tr><td>' + esc(label) + (sub ? '<div class="xs muted">' + esc(sub) + '</div>' : '') + '</td><td style="text-align:right"><b>' + fmtN(tot) + '</b></td>' + PRODUCTS.map(function (p) { var u = avail(l, p.sku) / p.upp; return '<td style="text-align:right;color:' + (u <= 0 ? '#B83227' : u < low ? '#B26A00' : 'inherit') + '">' + fmtN(u) + '</td>'; }).join('') + '</tr>'; };
+  var head = function (t) { return '<tr><th>' + t + '</th><th style="text-align:right">Total</th>' + PRODUCTS.map(function (p) { return '<th style="text-align:right">' + esc(p.short) + '</th>'; }).join('') + '</tr>'; };
+  var rupt = orgs.concat(coms.map(function (id) { return { id: id, com: true }; })).filter(function (x) { var l = (x.com ? 'com:' : 'org:') + x.id; return PRODUCTS.some(function (p) { return avail(l, p.sku) <= 0; }); }).length;
+  // son propre stock : reçu du Dépôt BBL, c'est elle qui approvisionne ses commerciaux, distributeurs et partenaires
+  var mine = '';
+  if (!c.senior && c.pf) { var me = 'gst:' + c.a.ref; var todo = S.moves.filter(function (m) { return m.from === me && m.status === 'en attente' && m.type !== T_ADJ; }).sort(function (a, b) { return (b.urgent - a.urgent) || (a.ts - b.ts); });
+    mine = '<div class="sec-t">Mon stock</div><div class="card" style="overflow-x:auto"><table class="tbl" style="white-space:nowrap">' + head('Stock') + row('Mon stock (disponible)', me) + '</table>' + stockStates(me) +
+      '<div class="grid2 mt12"><button class="btn gold" data-a="rqform" data-x="' + me + '|Envoyer à un commercial BBL">Approvisionner un commercial</button><button class="btn line" data-a="rqform" data-x="' + me + '|Envoyer à un distributeur / partenaire">Approvisionner une structure</button>' +
+      '<button class="btn line" data-a="rqform" data-x="' + me + '|Approvisionnement depuis le dépôt BBL">Demander au Dépôt BBL</button><button class="btn line" data-a="rqform" data-x="' + me + '">Autre mouvement</button></div></div>' +
+      (todo.length ? '<div class="sec-t">Demandes à traiter (' + todo.length + ')</div><div class="card list">' + todo.map(function (m) { return moveRow(m); }).join('') + '<p class="xs muted mt8">Touchez une demande pour l’approuver ou la refuser.</p></div>' : '') +
+      myMoveCards(me) + myRequests(me); }
+  return gestFilters(c) + mine + (rupt ? '<div class="note mb8" style="background:#FBE9E7;border-color:#B83227">' + rupt + ' stock(s) avec au moins un produit en rupture (en rouge). En orange : sous le seuil de ' + low + ' packs.</div>' : '') +
+    '<div class="sec-t">Distributeurs et partenaires</div><div class="card" style="overflow-x:auto"><table class="tbl" style="white-space:nowrap">' + head('Structure') +
+    (orgs.map(function (o) { return row(shortName(o.id), 'org:' + o.id, o.type + ' · commercial BBL : ' + uname(o.com)); }).join('') || '<tr><td colspan="' + (PRODUCTS.length + 2) + '" class="muted">Aucune structure</td></tr>') + '</table></div>' +
+    '<div class="sec-t">Commerciaux BBL de ces structures</div><div class="card" style="overflow-x:auto"><table class="tbl" style="white-space:nowrap">' + head('Commercial BBL') +
+    (coms.map(function (id) { return row(uname(id), 'com:' + id, orgs.filter(function (o) { return o.com === id; }).map(function (o) { return shortName(o.id); }).join(', ')); }).join('') || '<tr><td colspan="' + (PRODUCTS.length + 2) + '" class="muted">Aucun commercial rattaché</td></tr>') + '</table>' +
+    '<p class="xs muted mt8">Disponible en packs (stock − réservé − demandes en attente). Consultation uniquement.</p></div>';
 }
 function gFin(c) { var ids = gestOrgs(c).map(function (o) { return o.id; }); var inn = function (x) { return ids.indexOf(x) >= 0; };
   var vers = S.versements.filter(function (v) { return inn(v.org); }).sort(function (a, b) { return b.ts - a.ts; }).slice(0, 40); var comm = S.comm.filter(function (x) { return inn(x.ben) && x.state !== 'réglée'; }); var pays = S.payments.filter(function (p) { return inn(p.ben); }).slice().reverse().slice(0, 20);
@@ -311,6 +333,13 @@ function gFin(c) { var ids = gestOrgs(c).map(function (o) { return o.id; }); var
 function parPortfolios() {
   var P = S.portfolios || []; var G = S.users.filter(function (u) { return u.role === 'GEST' || u.role === 'GSEN'; });
   var pfOpt = function (cur, id) { return '<select id="' + id + '" class="inp" style="padding:6px"><option value="">— aucun —</option>' + P.map(function (p) { return '<option value="' + p.id + '"' + (cur === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('') + '</select>'; };
+  if (MODE === 'server') // un seul endroit pour les personnes et les rattachements : les comptes (plus de fiches gestionnaire en double)
+    return '<div class="note g mb8">Un portefeuille regroupe des distributeurs et des partenaires, suivis par un ou plusieurs gestionnaires. Le gestionnaire et les rattachements de chaque structure se choisissent dans <b>Paramètres › Comptes</b> (à la création ou avec « Gérer »).</div>' +
+      '<div class="card"><b class="small">Portefeuilles</b>' + (P.map(function (p) { var g = G.filter(function (u) { return u.pf === p.id && u.status !== 'inactif'; }); var os = ACTORS().filter(function (o) { return o.pf === p.id; });
+        return '<div class="it" style="padding:8px 0"><div style="flex:1"><div class="t">' + esc(p.name) + ' <span class="xs muted">(' + p.id + ')</span></div><div class="xs muted">Gestionnaire(s) : ' + (g.map(function (u) { return esc(u.name); }).join(', ') || '<span style="color:#B83227">aucun</span>') + '</div><div class="xs muted">Structures : ' + (os.map(function (o) { return esc(shortName(o.id)) + ' (' + esc(o.type.toLowerCase()) + ')'; }).join(', ') || 'aucune') + '</div></div></div>'; }).join('') || '<div class="small muted mt8">Aucun portefeuille.</div>') +
+      '<div class="grid2 mt8"><input id="pf_n" class="inp" placeholder="Nom du nouveau portefeuille (ex. Gagnoa)"><button class="btn line" data-a="pfnew">Créer</button></div></div>' +
+      (ACTORS().some(function (o) { return !o.pf; }) ? '<div class="card"><b class="small" style="color:#B83227">Structures sans gestionnaire</b><div class="xs muted mt8">' + ACTORS().filter(function (o) { return !o.pf; }).map(function (o) { return esc(shortName(o.id)); }).join(', ') + '</div><p class="xs muted mt8">Rattachez-les à un gestionnaire dans Comptes › Gérer (ou en créant leur compte).</p></div>' : '') +
+      '<button class="btn line" data-a="partab" data-x="acc">Ouvrir les comptes</button>';
   return '<div class="note g mb8">Seul le DCM attribue les portefeuilles (cahier des charges 02.03). Chaque changement est journalisé et s’applique immédiatement, y compris aux sessions déjà ouvertes.</div>' +
     '<div class="card"><b class="small">Portefeuilles</b>' + (P.map(function (p) { var g = G.filter(function (u) { return u.pf === p.id; }); return '<div class="it" style="padding:7px 0"><div style="flex:1"><div class="t">' + esc(p.name) + ' <span class="xs muted">(' + p.id + ')</span></div><div class="xs muted">' + S.orgs.filter(function (o) { return o.pf === p.id; }).length + ' structure(s) · gestionnaire(s) : ' + (g.map(function (u) { return esc(u.name); }).join(', ') || 'aucun') + '</div></div></div>'; }).join('') || '<div class="small muted mt8">Aucun portefeuille.</div>') +
       '<div class="grid2 mt8"><input id="pf_n" class="inp" placeholder="Nom du nouveau portefeuille"><button class="btn line" data-a="pfnew">Créer</button></div></div>' +
@@ -320,8 +349,155 @@ function parPortfolios() {
       '<button class="btn line mt8" data-a="staffnew">Créer la fiche</button><p class="xs muted mt8">Créez ensuite son compte de connexion dans « Comptes » (profil Gestionnaire ou Gestionnaire Senior).</p></div>';
 }
 
+/* ---------- DCM : comptes — tout se règle dans le compte (création avec tous les paramètres, fiche détaillée, modification, suppression) ----------
+   Le compte crée lui-même la fiche de la personne ou de la structure : plus de fiche commercial ni de fiche gestionnaire à créer ailleurs. */
+var PERSO_FICHE = { commercial: 'COM', gest: 'GEST', gsenior: 'GSEN' };
+var ROLE_HELP = { manager: 'Périmètre national : administration, validations, comptes.', dg: 'Périmètre national, consultation 360°.', daf: 'Périmètre national : finance, stocks, visibilité (consultation).', rcom: 'Périmètre national : visibilité commerciale.',
+  gsenior: 'Périmètre national : tous les portefeuilles (consultation).', gest: 'Voit le stock de son portefeuille : ses distributeurs et partenaires, et les commerciaux BBL qui les suivent.',
+  commercial: 'Supervise l’activité commerciale des distributeurs et partenaires qui lui seront rattachés.', distributeur: 'Rattachement obligatoire à un commercial BBL (supervision) et à un gestionnaire (stock).',
+  partenaire: 'Rattachement obligatoire à un commercial BBL (supervision) et à un gestionnaire (stock).', pdv: 'Point de vente déjà enregistré par un commercial lors d’une visite.', cdi: 'Commercial d’un distributeur ou d’un partenaire, créé par sa structure.' };
+var pfName = function (id) { return ((S.portfolios || []).find(function (p) { return p.id === id; }) || {}).name; };
+var gestsOfPf = function (pf) { return pf ? S.users.filter(function (u) { return u.role === 'GEST' && u.status !== 'inactif' && u.pf === pf; }) : []; };
+function optList(list, cur, empty) { return (empty ? '<option value="">' + empty + '</option>' : '') + list.map(function (x) { return '<option value="' + esc(x[0]) + '"' + (String(cur) === String(x[0]) ? ' selected' : '') + (x[2] ? ' disabled' : '') + '>' + esc(x[1]) + '</option>'; }).join(''); }
+var cityList = function () { return Object.keys(CITIES).map(function (c) { return [c, c]; }); };
+var comList = function () { return COMS().map(function (u) { return [u.id, u.name + (u.city ? ' · ' + u.city : '') + (u.zone ? ' · ' + u.zone : '')]; }); };
+var gestList = function () { return S.users.filter(function (u) { return u.role === 'GEST' && u.status !== 'inactif'; }).map(function (u) { var n = pfName(u.pf); return [u.id, u.name + ' · ' + (n ? 'portefeuille ' + n : 'sans portefeuille (à attribuer d’abord)'), !n]; }); };
+var pfList = function () { return (S.portfolios || []).map(function (p) { return [p.id, p.name]; }); };
+function accHasAccount(role, ref) { return (UI.acc || []).some(function (u) { return u.role === role && u.ref === ref; }); }
+function field(id, label, value, attrs) { return '<div><label class="f" for="' + id + '">' + label + '</label><input id="' + id + '" class="inp" value="' + esc(value || '') + '"' + (attrs || '') + '></div>'; }
+function selField(id, label, list, cur, empty, ch) { return '<div><label class="f" for="' + id + '">' + label + '</label><select id="' + id + '" class="inp"' + (ch ? ' data-ch="' + ch + '"' : '') + '>' + optList(list, cur, empty) + '</select></div>'; }
+function keepAccF() { var f = UI.accF = UI.accF || { role: 'commercial', ref: 'new' }; Array.prototype.forEach.call(document.querySelectorAll('[id^="ac_"]'), function (e) { f[e.id] = e.value; }); return f; }
+function accountsPage() {
+  var A_ = UI.acc; if (!A_) { loadAdmin('acc'); return '<div class="card small muted">Chargement…</div>'; }
+  return '<div class="note g mb8">Tout se règle ici : le profil, le périmètre et les rattachements sont choisis à la création du compte. Touchez <b>Gérer</b> pour voir, modifier ou supprimer un compte. Chaque changement est contrôlé par le serveur et journalisé.</div>' +
+    '<div class="card list">' + A_.map(function (u) { var me = u.login === ME.login; return '<div class="it" style="flex-wrap:wrap"><div style="flex:1;min-width:150px"><div class="t">' + esc(u.display) + ' <span class="xs muted">(' + esc(u.login) + ')</span></div><div class="xs muted">' + (ROLE_LBL[u.role] || u.role) + ' · ' + esc(u.refLabel || u.ref) + ' · dernière connexion ' + (u.lastLogin ? dt(u.lastLogin) : 'jamais') + '</div></div>' +
+      '<span class="row" style="gap:4px"><span class="chip ' + (u.active ? '' : 'r') + '">' + (u.active ? 'actif' : 'désactivé') + '</span>' + (me ? '' : '<button class="chip g" data-a="accview" data-x="' + u.id + '">Gérer</button>') + '</span></div>'; }).join('') + '</div>' + accNewForm();
+}
+function accNewForm() {
+  var f = UI.accF = UI.accF || { role: 'commercial', ref: 'new' }; var role = f.role; var h = '';
+  var head = '<div class="card"><b class="small">Nouveau compte</b><div class="grid2">' + field('ac_l', 'Identifiant de connexion', f.ac_l, ' autocomplete="off" placeholder="ex. koffi.nguessan"') + field('ac_d', 'Nom affiché', f.ac_d) + '</div>' +
+    '<label class="f" for="ac_r">Profil</label><select id="ac_r" class="inp" data-ch="accrole">' + Object.keys(ROLE_LBL).map(function (r) { return '<option value="' + r + '"' + (r === role ? ' selected' : '') + '>' + ROLE_LBL[r] + '</option>'; }).join('') + '</select>' +
+    '<p class="xs muted mt8">' + esc(ROLE_HELP[role] || '') + '</p>';
+  if (NATIONAL_ROLES[role]) h = '<div class="card flat mt8"><span class="small">Périmètre : <b>national</b></span></div>';
+  else if (PERSO_FICHE[role]) {
+    var ex = S.users.filter(function (u) { return u.role === PERSO_FICHE[role] && u.status !== 'inactif' && !accHasAccount(role, u.id); }).map(function (u) { return [u.id, 'Fiche existante sans compte : ' + u.name]; });
+    h = (ex.length ? selField('ac_ref', 'Personne', [['new', 'Nouvelle personne (fiche créée avec le compte)']].concat(ex), f.ref, null, 'accref') : '');
+    if (f.ref === 'new' || !ex.length) h += '<div class="grid2">' + (role === 'commercial' ? selField('ac_city', 'Ville', cityList(), f.ac_city || 'Abidjan') : '') + (role === 'gest' ? selField('ac_pf', 'Portefeuille (obligatoire)', pfList(), f.ac_pf, '— choisir —') : '') +
+      field('ac_zone', 'Zone de travail (saisie libre)', f.ac_zone, ' placeholder="ex. Yopougon, Abobo"') + field('ac_tel', 'Téléphone', f.ac_tel, ' inputmode="tel"') + '</div>' +
+      (role === 'gest' && !(S.portfolios || []).length ? '<p class="xs mt8" style="color:#B83227">Créez d’abord un portefeuille (Paramètres › Portefeuilles).</p>' : '') +
+      (role === 'commercial' ? '<p class="xs muted mt8">Il apparaîtra automatiquement dans « Équipe & catalogue » avec ses objectifs mensuels (modifiables dans sa fiche).</p>' : '');
+  } else if (role === 'distributeur' || role === 'partenaire') {
+    var T = role === 'distributeur' ? 'Distributeur' : 'Partenaire';
+    var exo = ACTORS().filter(function (o) { return o.type === T && !accHasAccount(role, o.id); }).map(function (o) { return [o.id, 'Structure existante sans compte : ' + shortName(o.id)]; });
+    var cur = f.ref !== 'new' ? org(f.ref) : null;
+    h = (exo.length ? selField('ac_ref', 'Structure', [['new', 'Nouvelle structure (créée avec le compte)']].concat(exo), f.ref, null, 'accref') : '');
+    if (f.ref === 'new' || !exo.length) h += field('ac_fn', 'Raison sociale', f.ac_fn) + '<div class="grid2">' + selField('ac_city', 'Ville', cityList(), f.ac_city || 'Abidjan') + field('ac_zone', 'Zone de travail (saisie libre)', f.ac_zone) + field('ac_tel', 'Téléphone', f.ac_tel, ' inputmode="tel"') +
+      (role === 'distributeur' ? selField('ac_pt', 'Sous un partenaire (facultatif)', ACTORS().filter(function (o) { return o.type === 'Partenaire'; }).map(function (o) { return [o.id, shortName(o.id)]; }), f.ac_pt, '— direct BBL —') : '') + '</div>';
+    h += '<div class="card flat mt8"><b class="small">Rattachements obligatoires</b><div class="grid2">' + selField('ac_com', 'Commercial BBL (supervise son activité)', comList(), f.ac_com || (cur && cur.com) || '', '— choisir —') +
+      selField('ac_gest', 'Gestionnaire (lui fournit le stock)', gestList(), f.ac_gest || (cur ? (gestsOfPf(cur.pf)[0] || {}).id : '') || '', '— choisir —') + '</div>' +
+      (!COMS().length || !gestList().some(function (g) { return !g[2]; }) ? '<p class="xs mt8" style="color:#B83227">Créez d’abord au moins un compte Commercial BBL et un compte Gestionnaire avec un portefeuille.</p>' : '') + '</div>';
+  } else h = selField('ac_ref', 'Périmètre', refOptions(role), f.ac_ref, refOptions(role).length ? null : (role === 'pdv' ? 'Aucun PDV enregistré' : 'Aucun commercial externe'));
+  return head + h + '<p class="xs muted mt8">Un mot de passe provisoire est généré ; il devra être changé à la première connexion.</p><button class="btn mt8" data-a="accnew">Créer le compte</button></div>';
+}
+/* fiche détaillée d'un compte : consultation, modification des paramètres, actions */
+function accSheet() {
+  var u = (UI.acc || []).find(function (z) { return String(z.id) === String(UI.accView); }); if (!u) return '<h3>Compte introuvable</h3>';
+  var fi = u.fiche || {}; var o = fi.kind === 'org' ? org(fi.id) : null; var person = fi.kind === 'user' && !NATIONAL_ROLES[u.role] && u.role !== 'cdi';
+  var h = '<h3>' + esc(u.display) + ' <span class="xs muted">(' + esc(u.login) + ')</span></h3><div class="xs muted">' + (ROLE_LBL[u.role] || u.role) + ' · ' + (u.active ? 'actif' : 'désactivé') + ' · dernière connexion ' + (u.lastLogin ? dt(u.lastLogin) : 'jamais') + '</div>' +
+    '<div class="card flat mt8 small">' + esc(u.refLabel || '') + '</div>' + field('am_d', 'Nom affiché', u.display);
+  if (person || o) h += '<div class="grid2">' + field('am_n', o ? 'Raison sociale' : 'Nom de la fiche', fi.name) + field('am_z', 'Zone de travail (saisie libre)', fi.zone) + field('am_t', 'Téléphone', fi.phone, ' inputmode="tel"') + ((o || u.role === 'commercial') ? selField('am_c', 'Ville', cityList(), fi.city) : '') + '</div>';
+  if (u.role === 'gest') h += selField('am_pf', 'Portefeuille', pfList(), fi.pf, '— aucun —');
+  if (o) h += '<div class="card flat mt8"><b class="small">Rattachements (obligatoires)</b><div class="grid2">' + selField('am_com', 'Commercial BBL', comList(), o.com, '— choisir —') + selField('am_gest', 'Gestionnaire', gestList(), (gestsOfPf(o.pf)[0] || {}).id || '', '— choisir —') + '</div>' +
+    '<label class="row small mt8" style="gap:8px"><input type="checkbox" id="am_wp"> Transférer aussi ses PDV au nouveau commercial</label></div>';
+  if (u.role === 'commercial' && fi.id) { var t = S.targets[fi.id] || {}; h += '<div class="card flat mt8"><b class="small">Objectifs mensuels</b><div class="grid2">' + [['v', 'visites', 'Visites'], ['u', 'uniques', 'PDV uniques'], ['n', 'nouveaux', 'Nouveaux PDV'], ['ca', 'ca', 'CA (F)']].map(function (x) { return field('am_t' + x[0], x[2], t[x[1]] != null ? String(t[x[1]]) : '', ' inputmode="numeric"'); }).join('') + '</div></div>'; }
+  if (u.role === 'commercial' && fi.id) { var mine = ACTORS().filter(function (z) { return z.com === fi.id; }); h += '<div class="xs muted mt8">Structures supervisées : ' + (mine.map(function (z) { return esc(shortName(z.id)); }).join(', ') || 'aucune') + '</div>'; }
+  if (u.role === 'gest' && fi.pf) h += '<div class="xs muted mt8">Structures de son portefeuille : ' + (ACTORS().filter(function (z) { return z.pf === fi.pf; }).map(function (z) { return esc(shortName(z.id)); }).join(', ') || 'aucune') + '</div>';
+  return h + '<button class="btn gold mt12" data-a="accsave">Enregistrer les modifications</button>' +
+    '<div class="grid2 mt12"><button class="btn line sm" style="width:100%" data-a="accupd" data-x="' + u.id + '">Changer le profil</button><button class="btn line sm" style="width:100%" data-a="accpw" data-x="' + u.id + '">Nouveau mot de passe</button>' +
+    '<button class="btn line sm" style="width:100%" data-a="acctoggle" data-x="' + u.id + '">' + (u.active ? 'Désactiver' : 'Réactiver') + '</button><button class="btn red sm" style="width:100%" data-a="accdel" data-x="' + u.id + '">Supprimer le compte</button></div>';
+}
+async function accReload() { try { UI.acc = (await api('admin/users')).users; } catch (e) { toast(e.message); } }
+
+/* ---------- Commercial BBL : identification du point de vente au début de la visite (nouveau ou déjà enregistré ?) ---------- */
+function keepIdent() { var V = UI.visit; if (!V) return; var I = V.ident = V.ident || {}; [['name', 'vi_n'], ['tel', 'vi_t'], ['type', 'vi_ty'], ['classe', 'vi_cl'], ['city', 'vi_ci'], ['commune', 'vi_co'], ['org', 'vi_o']].forEach(function (x) { var e = document.getElementById(x[1]); if (e) I[x[0]] = e.value; }); var a = document.getElementById('vi_alc'); if (a) I.alc = a.checked; return I; }
+function visitIdent(V) {
+  var I = V.ident || {}; var g = V.gps; var me = user(S.session.com) || {}; var mine = S.orgs.filter(function (o) { return o.com === me.id; });
+  var h = '<div class="card"><b class="small">Identifier le point de vente</b><p class="xs muted">Photo de la façade, position, nom et téléphone : l’application reconnaît un PDV déjà enregistré, sinon elle le crée.</p>' +
+    '<label class="photo-drop mt8" style="' + (V.photo ? 'padding:8px' : '') + '">' + (V.photo ? '<img src="' + V.photo + '" alt="Photo du point de vente" style="width:100%;height:auto;border-radius:12px;border:0">' : '<div>' + ic('cam', 36) + '</div><b>Photo de la façade</b>') + '<input type="file" accept="image/*" capture="environment" class="hide" data-ch="vidphoto"></label>' +
+    '<div class="row between mt8"><span class="small">Position GPS</span><b class="small">' + (!g ? '<span class="pulse">capture en cours…</span>' : g.err ? '<span style="color:#B83227">' + esc(g.err) + '</span>' : '±' + g.acc + ' m' + (g.demo ? ' (simulé)' : '')) + '</b></div>' +
+    '<div class="grid2">' + field('vi_n', 'Nom du point de vente', I.name, ' placeholder="ex. Maquis Le Baobab"') + field('vi_t', 'Téléphone du responsable', I.tel, ' inputmode="tel" placeholder="07 00 00 00 00"') + '</div>' +
+    (DEMO() && !V.photo ? '<button class="xs muted mt8" data-a="vidfake">Utiliser une photo fictive (démonstration)</button>' : '') +
+    '<button class="btn gold mt12" data-a="vident">Rechercher ce point de vente</button></div>';
+  var M = V.match; if (!M) return h;
+  var sure = M.filter(function (c) { return c.level === 'sûr'; }), poss = M.filter(function (c) { return c.level === 'possible'; });
+  var line = function (c, btn) { return '<div class="it"><div style="flex:1"><div class="t">' + esc(c.name) + '</div><div class="xs muted">' + esc(c.code + ' · ' + (c.commune || '')) + ' · ' + esc(c.reasons.join(', ')) + (c.mine ? '' : ' · <b>suivi par un autre commercial BBL</b>') + '</div></div>' + (btn && c.mine ? '<button class="chip g" data-a="vuse" data-x="' + c.id + '">C’est lui</button>' : '') + '</div>'; };
+  if (sure.length && sure[0].mine && !V.forceNew) return h + '<div class="card" style="border-color:#2e7d32"><b class="small">Point de vente reconnu</b><div class="list">' + line(sure[0], true) + '</div><button class="btn gold mt8" data-a="vuse" data-x="' + sure[0].id + '">Continuer la visite chez ' + esc(sure[0].name) + '</button>' + (M.length > 1 ? '<p class="xs muted mt8">Autres ressemblances :</p><div class="list">' + M.slice(1).map(function (c) { return line(c, true); }).join('') + '</div>' : '') + '<button class="btn line sm mt8" data-a="vnew">Ce n’est pas lui : nouveau point de vente</button></div>';
+  if (sure.length && !V.forceNew) return h + '<div class="card" style="border-color:#B83227"><b class="small">Ce point de vente semble déjà enregistré</b><div class="list">' + sure.map(function (c) { return line(c, false); }).join('') + '</div><p class="xs muted mt8">Il est suivi par un autre commercial BBL : signalez-le au DCM plutôt que de le recréer.</p><button class="btn line sm mt8" data-a="vnew">Je confirme : c’est un autre point de vente</button></div>';
+  if (poss.length && !V.forceNew) return h + '<div class="card" style="border-color:#E59A12"><b class="small">Est-ce l’un de ces points de vente ?</b><div class="list">' + poss.map(function (c) { return line(c, true); }).join('') + '</div><button class="btn line mt8" data-a="vnew">Non, c’est un nouveau point de vente</button></div>';
+  // aucune correspondance (ou confirmé nouveau) : création pendant la visite
+  var city = I.city || me.city || 'Abidjan';
+  if (!mine.length) return h + '<div class="card"><b class="small">Nouveau point de vente</b><p class="small mt8" style="color:#B83227">Aucun distributeur ni partenaire ne vous est rattaché : le DCM doit d’abord vous en rattacher un (Paramètres › Comptes).</p></div>';
+  return h + '<div class="card"><b class="small">Nouveau point de vente</b><p class="xs muted">Aucun PDV enregistré ne correspond' + (V.forceNew ? ' (ressemblance écartée par vous, journalisé)' : '') + '. Complétez puis continuez la visite.</p>' +
+    '<div class="grid2">' + selField('vi_ty', 'Type', PDV_TYPES.map(function (t) { return [t, t]; }), I.type || 'Boutique') + selField('vi_cl', 'Classe', [['A', 'A'], ['B', 'B'], ['C', 'C']], I.classe || 'C') +
+    selField('vi_ci', 'Ville', cityList(), city) + field('vi_co', 'Commune / quartier', I.commune, ' list="vi_coms"') + '</div><datalist id="vi_coms">' + (city === 'Abidjan' ? COMMUNES : [city]).map(function (c) { return '<option value="' + c + '">'; }).join('') + '</datalist>' +
+    selField('vi_o', 'Livré par (distributeur ou partenaire)', mine.map(function (o) { return [o.id, o.name]; }), I.org || mine[0].id) +
+    '<label class="row small mt12" style="gap:8px"><input type="checkbox" id="vi_alc" ' + (I.alc ? 'checked' : '') + '> Licence de vente d’alcool vérifiée</label>' +
+    '<button class="btn gold mt12" data-a="vnewgo">Enregistrer le PDV et continuer la visite</button></div>';
+}
+
+/* ---------- Commercial BBL : mes distributeurs et partenaires (consultation seule) ---------- */
+function cNet(me) {
+  var orgs = S.orgs.filter(function (o) { return o.type !== 'BBL' && o.com === me.id; }); var d0 = new Date(); var from = new Date(d0.getFullYear(), d0.getMonth(), 1).getTime(); var low = S.params.lowPacks || 0;
+  if (!orgs.length) return '<div class="card"><b>Aucun distributeur ni partenaire ne vous est rattaché.</b><p class="small muted mt8">Le DCM les rattache dans Paramètres › Comptes. Ils apparaîtront ici avec leur stock, leurs ventes et leurs PDV.</p></div>';
+  return '<div class="note mb8">Consultation uniquement : vous suivez l’activité de vos structures ; leur stock est fourni par leur gestionnaire.</div>' + orgs.map(function (o) {
+    var loc = 'org:' + o.id; var gs = (S.users || []).filter(function (u) { return u.role === 'GEST' && o.pf && u.pf === o.pf; });
+    var sales = S.sales.filter(function (s) { return s.seller === loc && s.ts >= from; }); var ca = sales.reduce(function (a, s) { return a + s.amount; }, 0); var pk = sales.reduce(function (a, s) { return a + (s.packs || 0); }, 0);
+    var pdvs = S.pdvs.filter(function (p) { return p.org === o.id; }); var pset = {}; pdvs.forEach(function (p) { pset[p.id] = 1; });
+    var served = sales.map(function (s) { return s.buyer; }).filter(function (x, i, a) { return a.indexOf(x) === i; }).length;
+    var visits = S.visits.filter(function (v) { return pset[v.pdv]; }).sort(function (a, b) { return b.ts - a.ts; }).slice(0, 3);
+    var al = S.alerts.filter(function (a) { return a.status !== 'résolue' && (a.target === loc || pset[a.target]); });
+    var out = PRODUCTS.filter(function (p) { return avail(loc, p.sku) <= 0; }), lowP = PRODUCTS.filter(function (p) { var v = avail(loc, p.sku) / p.upp; return v > 0 && v < low; });
+    var t = S.targets[o.id] || {};
+    return '<div class="card"><div class="row between"><div><b>' + esc(o.name) + '</b><div class="xs muted">' + esc(o.type + ' · ' + (o.city || '') + (o.zone ? ' · ' + o.zone : '')) + '</div></div><span class="chip ' + (al.length || out.length ? 'r' : '') + '" style="white-space:nowrap;flex-shrink:0">' + (al.length || out.length ? 'à suivre' : 'ok') + '</span></div>' +
+      '<div class="xs muted mt8">Gestionnaire : ' + (gs.map(function (u) { return esc(u.name); }).join(', ') || '<span style="color:#B83227">aucun</span>') + (o.pf ? ' · portefeuille ' + esc(pfName(o.pf) || o.pf) : '') + '</div>' +
+      '<div class="grid3 mt8"><div class="kpi"><div class="l">Stock</div><div class="v">' + fmtN(totalUnits(loc) / PK) + ' pk</div></div><div class="kpi"><div class="l">CA du mois</div><div class="v">' + fmtM(ca) + '</div>' + (t.ca ? '<div class="xs muted">obj. ' + fmtM(t.ca) + '</div>' : '') + '</div><div class="kpi"><div class="l">PDV servis</div><div class="v">' + served + ' / ' + pdvs.length + '</div></div></div>' +
+      '<div class="xs mt8">' + (out.length ? '<span style="color:#B83227">Rupture : ' + out.map(function (p) { return esc(p.short); }).join(', ') + '</span>' : 'Aucune rupture') + (lowP.length ? ' · <span style="color:#B26A00">stock faible : ' + lowP.map(function (p) { return esc(p.short); }).join(', ') + '</span>' : '') + ' · ' + fmtN(pk) + ' pk vendus ce mois</div>' +
+      (al.length ? '<div class="xs mt8">' + al.length + ' alerte(s) : ' + al.slice(0, 3).map(function (a) { return esc(a.kind + (a.sku ? ' ' + P(a.sku).short : '')); }).join(' · ') + '</div>' : '') +
+      '<div class="xs muted mt8">Dernières visites : ' + (visits.map(function (v) { return esc(((pdv(v.pdv) || {}).name || v.pdv) + ' ' + dd(v.ts)); }).join(' · ') || 'aucune') + '</div></div>'; }).join('');
+}
+
 /* ====================== ACTIONS ====================== */
 Object.assign(A, {
+  accview: function (x) { UI.accView = x; sheet(accSheet); },
+  accsave: async function () {
+    var u = (UI.acc || []).find(function (z) { return String(z.id) === String(UI.accView); }); if (!u) return; var fi = u.fiche || {}; var o = fi.kind === 'org' ? org(fi.id) : null;
+    try {
+      if (val('am_d') && val('am_d') !== u.display) await api('admin/users', { action: 'rename', id: u.id, display: val('am_d') });
+      if (document.getElementById('am_n') && !(await run('ficheUpdate', { id: fi.id, name: val('am_n'), zone: val('am_z'), phone: val('am_t'), city: document.getElementById('am_c') ? val('am_c') : undefined }, { close: false, silent: true }))) return;
+      if (u.role === 'gest' && (val('am_pf') || null) !== (fi.pf || null) && !(await run('pfAssignGest', { user: fi.id, pf: val('am_pf') || null }, { close: false, silent: true }))) return;
+      if (o && !(await run('orgLinks', { org: o.id, com: val('am_com'), gest: val('am_gest'), withPdv: !!(document.getElementById('am_wp') || {}).checked }, { close: false, silent: true }))) return;
+      if (u.role === 'commercial' && document.getElementById('am_tv') && !(await run('targetsSet', { id: fi.id, visites: val('am_tv'), uniques: val('am_tu'), nouveaux: val('am_tn'), ca: val('am_tca') }, { close: false, silent: true }))) return;
+      await accReload(); closeSheet(); toast('Compte mis à jour (journalisé)');
+    } catch (e) { toast(e.message); } },
+  accdel: function (x) { var u = (UI.acc || []).find(function (z) { return String(z.id) === String(x); }); if (!u) return;
+    sheet('<h3>Supprimer le compte ' + esc(u.login) + ' ?</h3><p class="small">' + esc(u.display) + ' ne pourra plus se connecter et ses sessions ouvertes sont fermées immédiatement.</p>' +
+      '<p class="small muted mt8">' + (PERSO_FICHE[u.role] ? 'Sa fiche est archivée : elle disparaît des listes, mais ses ventes, visites et stocks restent dans l’historique.' : (u.role === 'distributeur' || u.role === 'partenaire') ? 'La structure, son contrat, son stock et ses dettes ne sont pas supprimés : seul l’accès est retiré.' : 'L’historique de ses opérations est conservé.') + '</p>' +
+      '<p class="xs muted mt8">Suppression définitive du compte : impossible à annuler (il faudra recréer un compte).</p><button class="btn red mt12" data-a="accdelgo" data-x="' + u.id + '">Supprimer définitivement</button>'); },
+  /* visite : identification du PDV (reconnaissance automatique, sinon création sur place) */
+  vident: async function () { var V = UI.visit; var I = keepIdent(); if (!I.name && !I.tel && !V.photo) return toast('Prenez la photo, ou saisissez le nom ou le téléphone du point de vente');
+    var g = V.gps && !V.gps.err ? V.gps : {}; var q = { name: I.name, tel: I.tel, lat: g.lat, lng: g.lng, phash: V.phash || '' };
+    try { if (MODE === 'server') V.match = (await api('pdv-match', q)).matches;
+      else V.match = pdvMatch(q).map(function (c) { c.mine = c.com === S.session.com; if (!c.mine) c.id = null; return c; }); }
+    catch (e) { if (!e.offline) return toast(e.message); V.match = pdvMatch(q).map(function (c) { c.mine = c.com === S.session.com; return c; }); toast('Hors connexion : recherche limitée à vos PDV'); }
+    V.forceNew = false; var s = V.match.filter(function (c) { return c.level === 'sûr' && c.mine; })[0]; if (s) toast('Point de vente reconnu : ' + s.name); },
+  vuse: function (x) { var V = UI.visit; if (!x || !pdv(x)) return toast('PDV hors de votre portefeuille'); V.pdv = x; V.step = 1; V.match = null; window.scrollTo(0, 0); }, // la photo et la position déjà prises servent à la visite
+  vnew: function () { keepIdent(); UI.visit.forceNew = true; },
+  vidfake: function () { var V = UI.visit; keepIdent(); V.photo = fakePhoto((V.ident || {}).name || 'Point de vente'); V.photoHash = 'demo' + Math.random().toString(36).slice(2); V.phash = ''; if (!V.gps || V.gps.err) V.gps = { acc: ri(4, 22), demo: true }; V.match = null; },
+  vnewgo: async function () { var V = UI.visit; var I = keepIdent(); if (!I.name) return toast('Nom du point de vente obligatoire'); if (!I.commune) return toast('Commune / quartier obligatoire'); if (!V.photo) return toast('Photo de la façade obligatoire');
+    var g = V.gps && !V.gps.err && V.gps.lat != null ? V.gps : {};
+    var r = await run('pdvCreate', { name: I.name, tel: I.tel, type: I.type, classe: I.classe, city: I.city, commune: I.commune, org: I.org, alc: !!I.alc, lat: g.lat, lng: g.lng, acc: g.acc, phash: V.phash || '', photoData: photoPayload(V.photo), confirmNew: !!V.forceNew }, { close: false });
+    if (r && r.id) { V.pdv = r.id; V.step = 1; V.match = null; window.scrollTo(0, 0); } },
+  accdelgo: async function (x) { try { var r = await api('admin/users', { action: 'delete', id: +x }); UI.acc = r.users; if (r.state) applyServer(r); closeSheet(); toast('Compte supprimé (journalisé)'); } catch (e) { toast(e.message); } },
   /* gestionnaires et portefeuilles */
   gcsv: function () { var c = gestCtx(); var s = c.senior ? portfolioSummary(null) : c.pf ? portfolioSummary(c.pf.id) : null; if (!s) return;
     csv('BBL_' + (c.senior ? 'national' : 'portefeuille_' + c.pf.id), [['Structure', 'Type', 'Ville', 'Commercial BBL', 'PDV', 'CA 30 j (F)', 'Encaissements 30 j (F)', 'Reste à reverser (F)', 'Échu (F)', 'Commissions non réglées (F)']].concat(s.orgs.map(function (o) { return [o.name, o.type, o.city, o.com, o.pdvs, o.ca30, o.enc30, o.due, o.overdue, o.commDue]; }))); },

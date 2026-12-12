@@ -24,7 +24,7 @@ function dueEditions(t) {
 }
 const iso = ts => new Date(ts).toISOString().slice(0, 10);
 
-/* périmètres : national, chaque zone, chaque partenaire, chaque distributeur, + rapport dédié Responsable Communication */
+/* périmètres : national, chaque zone, chaque partenaire, chaque distributeur, + rapport dédié Directrice Communication */
 function scopesOf(S) {
   const zones = [...new Set(S.pdvs.map(p => p.city).concat(S.orgs.filter(o => o.type !== 'BBL').map(o => o.city)).filter(Boolean))].sort();
   return [{ kind: 'national', id: 'CI' }].concat(zones.map(z => ({ kind: 'zone', id: z })))

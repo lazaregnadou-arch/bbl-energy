@@ -41,7 +41,9 @@ test('droits : un acteur ne peut ni approuver, ni expédier, ni réceptionner po
   rejects(() => run('mvApprove', { id: r.id }, D1), /non autorisée/);
   run('mvApprove', { id: r.id }, MGR);
   rejects(() => run('mvShip', { id: r.id }, D1), /détenteur/);
-  run('mvShip', { id: r.id }, MGR);
+  // depuis le 12/12/2026, d1 est approvisionné par sa gestionnaire (portefeuille Abidjan) : c'est elle qui expédie depuis son stock
+  assert.equal(E.getState().moves.find(m => m.id === r.id).from, 'gst:g1'); rejects(() => run('mvShip', { id: r.id }, MGR), /détenteur/);
+  run('mvShip', { id: r.id }, { role: 'gest', ref: 'g1' });
   rejects(() => run('mvReceive', { id: r.id, got: [48] }, D3), /destinataire/);
   rejects(() => run('mvRequest', { from: 'org:d3', to: 'dir', type: E.T.RET, lines: [{ sku: 'BBL-NRG-250', units: 24 }] }, D1), /propre stock/);
   rejects(() => run('commPay', { org: 'd1', proof: 'x' }, D1), /non autorisée/);
