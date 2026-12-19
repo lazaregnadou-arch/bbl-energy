@@ -1,10 +1,20 @@
-# Déploiement Render (« Blueprint ») : un service web permanent + un disque persistant pour la base de données.
-# La base SQLite (comptes, données, PHOTOS, rapports) et les sauvegardes sont écrites dans DATA_DIR = /var/data (disque persistant).
-# L'offre gratuite ne convient PAS : pas de disque (données perdues à chaque redémarrage) et mise en veille (pas de rapports à 08h00).
-# Avec un disque, Render n'autorise qu'une seule instance : ne pas activer la mise à l'échelle horizontale.
+# Déploiement Render (« Blueprint ») : un service web permanent + une base PostgreSQL gérée + un petit disque pour les sauvegardes fichiers.
+# Les données (comptes, opérations, PHOTOS, rapports) sont dans PostgreSQL ; le disque DATA_DIR = /var/data ne reçoit que les sauvegardes
+# compressées et les copies intégrales quotidiennes.
+# Coût indicatif (à vérifier sur render.com/pricing) : service Starter ~7 USD/mois + PostgreSQL Basic ~6 USD/mois + disque 1 Go ~0,25 USD/mois.
+# Les offres gratuites ne conviennent PAS en production (base PostgreSQL gratuite supprimée après 30 jours, mise en veille du service).
 # IMPORTANT : le service de production existant « bbl-energy » a été créé à la main dans Render. Ce fichier ne modifie donc PAS
-# ses réglages : ils doivent être reproduits dans la page Render du service (voir docs/DEPLOIEMENT_RENDER.md, § 3).
-# Ne pas créer de Blueprint à partir de ce fichier tant que ce service existe (risque de doublon de nom).
+# ses réglages : créer la base PostgreSQL (« New › PostgreSQL », même région) et renseigner DATABASE_URL (Internal Database URL)
+# dans la page Render du service (voir docs/DEPLOIEMENT_RENDER.md). Les données SQLite existantes se reprennent avec
+# « npm run migrer:sqlite » (voir docs/INSTALLATION.md). Ne pas créer de Blueprint à partir de ce fichier tant que ce service existe.
+databases:
+  - name: bbl-db
+    plan: basic-256mb
+    region: frankfurt
+    databaseName: bbl
+    user: bbl
+    ipAllowList: []   # aucune connexion depuis Internet : seul le service ci-dessous (réseau privé Render) y accède
+
 services:
   - type: web
     name: bbl-energy
@@ -13,7 +23,7 @@ services:
     branch: main
     autoDeployTrigger: "off"   # production : déploiement MANUEL uniquement, après validation de la recette
     region: frankfurt
-    buildCommand: node build.js
+    buildCommand: npm ci --omit=dev && node build.js
     startCommand: node server/server.js --auto-init
     healthCheckPath: /api/health
     disk:
@@ -25,6 +35,10 @@ services:
         value: "24"
       - key: NODE_NO_WARNINGS
         value: "1"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: bbl-db
+          property: connectionString
       - key: DATA_DIR
         value: /var/data
       - key: TRUST_PROXY

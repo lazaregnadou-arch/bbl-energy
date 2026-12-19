@@ -8,8 +8,8 @@ La recette (environnement d’essai séparé) est décrite dans `docs/RECETTE.md
 ## 1. Principes
 
 - L’application est **un seul service web** Node.js 24, sans bibliothèque externe (aucun `npm install`).
-- La base **SQLite** contient tout : comptes, ventes, stocks, visites, **photos et preuves**, rapports IA, journal. Elle est écrite dans `DATA_DIR`, de même que les sauvegardes.
-- Sur Render, `DATA_DIR` doit être un **disque persistant** monté sur `/var/data`. Sans disque, tout est effacé à chaque redémarrage, déploiement ou mise en veille.
+- Depuis la v7.1, la base **PostgreSQL** (service Render « PostgreSQL », variable `DATABASE_URL` = *Internal Database URL*) contient tout : comptes, ventes, stocks, visites, **photos et preuves**, rapports IA, journal. `DATA_DIR` ne reçoit plus que les sauvegardes. Reprise d’une base SQLite existante : `node server/migrer_sqlite.js /var/data/bbl.db` depuis l’onglet **Shell** du service, une fois `DATABASE_URL` renseignée (`docs/INSTALLATION.md`).
+- Sur Render, `DATA_DIR` doit être un **disque persistant** monté sur `/var/data` (sauvegardes). Sans `DATABASE_URL` ou sans disque, le démarrage est refusé.
 - **Garde-fou** : sur Render, la production **refuse de démarrer** si `DATA_DIR` n’est pas défini. Elle affiche alors dans les journaux « Démarrage refusé : stockage non persistant ».
 - **Mot de passe administrateur obligatoire** : au tout premier démarrage sur un disque vide, `ADMIN_PASSWORD` (10 caractères minimum) doit être défini. Sinon le démarrage est refusé et aucune base n’est créée. Aucun mot de passe n’est jamais écrit dans les journaux.
 - Avec un disque, Render n’autorise qu’**une instance**. Un déploiement provoque une interruption de quelques secondes : déployez hors des heures de terrain.
@@ -81,10 +81,10 @@ Publication et déploiement :
 
 | Élément | Emplacement sur le disque | Vérification |
 |---|---|---|
-| Base SQLite (mode WAL) | `/var/data/bbl.db` (+ `bbl.db-wal`, `bbl.db-shm`) | conservée après redémarrage |
+| Base PostgreSQL (v7.1) | service Render `bbl-db` (*Internal Database URL* dans `DATABASE_URL`) | conservée après redémarrage |
 | Photos et preuves | dans la base (table `photos`), accès contrôlé par profil | photo relue après redémarrage (HTTP 200, image/png) |
 | Sauvegardes des données | `/var/data/backups/bbl-…json.gz` (toutes les 6 h, au démarrage, à l’arrêt) | présentes |
-| Copies intégrales (photos comprises) | `/var/data/backups/bbl-complet-…db` (quotidiennes, 7 conservées) | présentes |
+| Copies intégrales (photos comprises) | `/var/data/backups/bbl-complet-….json.gz` (quotidiennes, 7 conservées) | présentes |
 | Sauvegarde avant migration | `/var/data/backups/…-avant-migration-schema72.json.gz` | testée automatiquement |
 | Sessions de connexion | dans la base | un redémarrage ne déconnecte personne |
 

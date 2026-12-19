@@ -5,7 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { spawn, execFileSync } = require('node:child_process');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
-const { DatabaseSync } = require('node:sqlite');
+const PG = require('./_pg.js'); const SCH = PG.newSchema('gest');
 const E = require('../app/engine.js');
 const ROOT = path.resolve(__dirname, '..');
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'bbl-gest-')); const PORT = 20000 + Math.floor(Math.random() * 800); const BASE = 'http://127.0.0.1:' + PORT + '/api/';
@@ -19,15 +19,15 @@ class Client {
   cmd(cmd, payload) { return this.req('cmd', { cmd, payload }); }
 }
 const as = l => new Client().login(l);
-const journal = () => { const db = new DatabaseSync(path.join(DATA, 'bbl.db'), { readOnly: true }); const r = db.prepare("SELECT login, cmd, payload, ok, error FROM commands ORDER BY id DESC LIMIT 400").all(); db.close(); return r; };
+const journal = () => { const db = PG.sqlite(SCH); const r = db.prepare("SELECT login, cmd, payload, ok, error FROM commands ORDER BY id DESC LIMIT 400").all(); db.close(); return r; };
 test.before(async () => {
-  const env = Object.assign({}, process.env, { DATA_DIR: DATA, PORT: String(PORT), HOST: '127.0.0.1', NODE_NO_WARNINGS: '1', REPORTS_DISABLED: '1', REPORT_TEST_CLOCK: '1' });
+  const env = Object.assign({}, process.env, { DATA_DIR: DATA, PORT: String(PORT), HOST: '127.0.0.1', NODE_NO_WARNINGS: '1', REPORTS_DISABLED: '1', REPORT_TEST_CLOCK: '1' }, PG.pgEnv(SCH));
   execFileSync(process.execPath, [path.join(ROOT, 'server/server.js'), '--init', '--demo'], { env, stdio: 'pipe' });
   fs.readFileSync(path.join(DATA, 'IDENTIFIANTS_INITIAUX.txt'), 'utf8').split('\n').forEach(l => { const m = /^(\w+)\s+(\S+)\s+(\S+-\S+-\S+)/.exec(l); if (m) CREDS[m[2]] = { role: m[1], pw: m[3] }; });
   srv = spawn(process.execPath, [path.join(ROOT, 'server/server.js')], { env, stdio: 'pipe' });
   for (let i = 0; i < 80; i++) { try { if ((await fetch(BASE + 'health')).ok) return; } catch (e) { } await new Promise(r => setTimeout(r, 150)); } throw new Error('serveur non démarré');
 });
-test.after(() => { srv && srv.kill(); });
+test.after(async () => { if (srv && srv.exitCode === null) { const ex = new Promise(r => srv.once('exit', r)); srv.kill(); await ex; } PG.dropSchema(SCH); });
 
 /* PF1 = Abidjan (p1, d1) — gestionnaire « gest.abidjan » ; PF2 = Intérieur et Sud (d3, p2, d2) — « gest.interieur » ; « gest.senior » national */
 test('01-03 Senior : portefeuilles A et B et données nationales autorisés', async () => {
@@ -79,7 +79,7 @@ test('10-11 Gestionnaire A : finances de son portefeuille en lecture, toute opé
   const other = st.moves.find(m => m.status === 'en attente' && m.from !== 'gst:g1' && m.to !== 'gst:g1');
   if (other) { let r = await a.cmd('mvCancel', { id: other.id }); assert.equal(r.status, 400); r = await a.cmd('mvApprove', { id: other.id }); assert.equal(r.status, 400); assert.match(r.body.error, /votre propre stock/); }
   assert.equal((await a.req('state')).body.state.v, v0);
-  assert.ok(journal().some(j => j.login === 'gest.abidjan' && j.cmd === 'commValidate' && j.ok === 0), 'tentative journalisée');
+  assert.ok(journal().some(j => j.login === 'gest.abidjan' && j.cmd === 'commValidate' && !j.ok), 'tentative journalisée');
 });
 test('12-13 Export : portefeuille A autorisé dans son périmètre, export national refusé', async () => {
   const a = await as('gest.abidjan'); const r = await a.req('export/portefeuille-PF1.csv'); assert.equal(r.status, 200);

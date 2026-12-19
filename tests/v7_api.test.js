@@ -4,16 +4,16 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { spawn, execFileSync } = require('node:child_process');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
-const { DatabaseSync } = require('node:sqlite');
+const PG = require('./_pg.js'); const SCHEMAS = new Map(); const schemaFor = DATA => { if (!SCHEMAS.has(DATA)) SCHEMAS.set(DATA, PG.newSchema('v7')); return SCHEMAS.get(DATA); };
 const ROOT = path.resolve(__dirname, '..');
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
 function startServer(DATA, PORT, extraEnv) {
-  const env = Object.assign({}, process.env, { DATA_DIR: DATA, PORT: String(PORT), HOST: '127.0.0.1', NODE_NO_WARNINGS: '1', REPORT_TEST_CLOCK: '1', REPORTS_DISABLED: '1' }, extraEnv || {});
+  const env = Object.assign({}, process.env, { DATA_DIR: DATA, PORT: String(PORT), HOST: '127.0.0.1', NODE_NO_WARNINGS: '1', REPORT_TEST_CLOCK: '1', REPORTS_DISABLED: '1' }, PG.pgEnv(schemaFor(DATA)), extraEnv || {});
   const srv = spawn(process.execPath, [path.join(ROOT, 'server/server.js')], { env, stdio: 'pipe' }); let out = ''; srv.stdout.on('data', d => { out += d; }); srv.stderr.on('data', d => { out += d; });
   return { srv, env, log: () => out, ready: (async () => { for (let i = 0; i < 80; i++) { try { const r = await fetch('http://127.0.0.1:' + PORT + '/api/health'); if (r.ok) return; } catch (e) { } await new Promise(r => setTimeout(r, 150)); } throw new Error('serveur non démarré : ' + out); })() };
 }
-function initDemo(DATA, PORT) { const env = Object.assign({}, process.env, { DATA_DIR: DATA, PORT: String(PORT), NODE_NO_WARNINGS: '1' }); execFileSync(process.execPath, [path.join(ROOT, 'server/server.js'), '--init', '--demo'], { env, stdio: 'pipe' });
+function initDemo(DATA, PORT) { const env = Object.assign({}, process.env, { DATA_DIR: DATA, PORT: String(PORT), NODE_NO_WARNINGS: '1' }, PG.pgEnv(schemaFor(DATA))); execFileSync(process.execPath, [path.join(ROOT, 'server/server.js'), '--init', '--demo'], { env, stdio: 'pipe' });
   const C = {}; fs.readFileSync(path.join(DATA, 'IDENTIFIANTS_INITIAUX.txt'), 'utf8').split('\n').forEach(l => { const m = /^(\w+)\s+(\S+)\s+(\S+-\S+-\S+)/.exec(l); if (m) C[m[2]] = { role: m[1], pw: m[3] }; }); return C; }
 class Client {
   constructor(base, creds) { this.base = base; this.creds = creds; this.cookie = ''; }
@@ -27,7 +27,7 @@ class Client {
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'bbl-v7-')); const PORT = 19000 + Math.floor(Math.random() * 800); const BASE = 'http://127.0.0.1:' + PORT + '/api/';
 let S1, CREDS; const as = async l => new Client(BASE, CREDS).login(l);
 test.before(async () => { CREDS = initDemo(DATA, PORT); S1 = startServer(DATA, PORT); await S1.ready; });
-test.after(() => { S1 && S1.srv.kill(); });
+test.after(async () => { if (S1 && S1.srv.exitCode === null) { const ex = new Promise(r => S1.srv.once('exit', r)); S1.srv.kill(); await ex; } for (const s of SCHEMAS.values()) PG.dropSchema(s); });
 
 test('nouveaux profils : DG, DAF et Directrice Communication se connectent avec des vues conformes', async () => {
   const rc = await as('communication'); const st = (await rc.req('state')).body.state;
@@ -103,9 +103,11 @@ test('rapports IA : 08h00, sans doublon, workflow DCM, diffusion hiérarchique, 
 
 test('migration d’une base V7.0 existante : sauvegarde préalable, données et comptes conservés', async () => {
   const D2 = fs.mkdtempSync(path.join(os.tmpdir(), 'bbl-mig-')); const P2 = PORT + 900; const C2 = initDemo(D2, P2);
-  const db = new DatabaseSync(path.join(D2, 'bbl.db')); const row = db.prepare('SELECT data FROM state WHERE id=1').get(); const st = JSON.parse(row.data);
+  // base au format V7.0 : l'état enregistré dans PostgreSQL est ramené à l'ancien schéma (sans visibilité, sans nouveaux profils)
+  const db = require('../server/db.js').createDb({ url: PG.DATABASE_URL, schema: schemaFor(D2) }); const store = require('../server/tracker.js').createStore();
+  const r0 = await db.loadState(); store.load(r0.layout, r0.docs, r0.rows); store.setNextKey(r0.nextKey); const st = JSON.parse(JSON.stringify(store.root));
   delete st.vis; delete st.schema; delete st.opLog; st.users = st.users.filter(u => !['dg1', 'daf1', 'rcom1'].includes(u.id)); st.visits.forEach(v => { delete v.startTs; delete v.endTs; });
-  const nSales = st.sales.length; db.prepare('UPDATE state SET data=? WHERE id=1').run(JSON.stringify(st)); db.close();
+  const nSales = st.sales.length; const ch = store.adopt(st); await db.writeChanges(ch, r0.version + 1, store.nextKey, { login: 'test', cmd: 'retour-schema-v7.0' }); await db.close();
   const s = startServer(D2, P2); try { await s.ready;
     assert.ok(fs.readdirSync(path.join(D2, 'backups')).some(f => /avant-migration-schema/.test(f)), 'sauvegarde intégrale avant migration');
     const k = await new Client('http://127.0.0.1:' + P2 + '/api/', C2).login('koffi'); const sk = (await k.req('state')).body.state; assert.ok(sk.vis);
@@ -113,7 +115,7 @@ test('migration d’une base V7.0 existante : sauvegarde préalable, données et
     const info = (await m.req('admin/info')).body; assert.ok(info.snapshots.some(x => /Avant migration/.test(x.reason)), 'point de restauration avant migration');
     assert.ok(info.dbBackups.length >= 1, 'copie intégrale quotidienne de la base');
     const full = await fetch('http://127.0.0.1:' + P2 + '/api/admin/backup-db', { headers: { Cookie: m.cookie } }); const buf = Buffer.from(await full.arrayBuffer());
-    assert.equal(full.status, 200); assert.equal(buf.slice(0, 15).toString(), 'SQLite format 3', 'copie SQLite complète (photos comprises)');
+    assert.equal(full.status, 200); const dump = JSON.parse(require('node:zlib').gunzipSync(buf).toString('utf8')); assert.equal(dump.format, 'pg-1', 'copie intégrale de la base'); for (const tb of ['users', 'photos', 'reports', 'commands', 'bbl_rows']) assert.ok(Array.isArray(dump.tables[tb]), tb + ' (photos et rapports compris)');
     assert.equal((await fetch('http://127.0.0.1:' + P2 + '/api/admin/backup-db', { headers: { Cookie: k.cookie } })).status, 403);
   } finally { s.srv.kill(); }
 });

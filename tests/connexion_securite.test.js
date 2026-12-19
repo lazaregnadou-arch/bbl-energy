@@ -7,7 +7,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { spawn, execFileSync, spawnSync } = require('node:child_process');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
-const { DatabaseSync } = require('node:sqlite');
+const PG = require('./_pg.js');
 const ROOT = path.resolve(__dirname, '..');
 const UNIT = 40, IPD = 60; // délais réduits pour le test (1 s et 3 s en production)
 const TUNING = { LOGIN_DELAY_UNIT_MS: String(UNIT), LOGIN_IP_DELAY_MS: String(IPD), LOGIN_DELAY_MAX_MS: '600', LOGIN_IP_QUEUE: '4', LOGIN_ACCT_QUEUE: '6' };
@@ -18,14 +18,15 @@ const ACCOUNTS = ['admin', 'koffi', 'awa', 'serge', 'gbeke', 'gest.abidjan', 'iv
 
 async function boot(extra, accounts) {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'bbl-sec-')); const port = 20000 + Math.floor(Math.random() * 3000);
-  const env = Object.assign({}, process.env, { DATA_DIR: data, PORT: String(port), HOST: '127.0.0.1', NODE_NO_WARNINGS: '1', REPORTS_DISABLED: '1' }, TUNING, extra || {}); delete env.RENDER;
+  const schema = PG.newSchema('sec'); const env = Object.assign({}, process.env, { DATA_DIR: data, PORT: String(port), HOST: '127.0.0.1', NODE_NO_WARNINGS: '1', REPORTS_DISABLED: '1' }, PG.pgEnv(schema), TUNING, extra || {}); delete env.RENDER;
   for (const k of ['TRUST_PROXY', 'TRUSTED_PROXY_HOPS', 'CLIENT_IP_HEADER']) if (!(extra && extra[k])) delete env[k];
   execFileSync(process.execPath, [path.join(ROOT, 'server/server.js'), '--init', '--demo'], { env, stdio: 'pipe' });
   const creds = {}; fs.readFileSync(path.join(data, 'IDENTIFIANTS_INITIAUX.txt'), 'utf8').split('\n').forEach(l => { const m = /^(\w+)\s+(\S+)\s+(\S+-\S+-\S+)/.exec(l); if (m) creds[m[2]] = m[3]; });
-  const S = { data, env, base: 'http://127.0.0.1:' + port + '/api/', out: '' };
+  const S = { data, env, schema, base: 'http://127.0.0.1:' + port + '/api/', out: '' };
   S.start = async () => { S.proc = spawn(process.execPath, [path.join(ROOT, 'server/server.js')], { env, stdio: ['ignore', 'pipe', 'pipe'] }); S.proc.stdout.on('data', d => S.out += d); S.proc.stderr.on('data', d => S.out += d);
     for (let i = 0; i < 80; i++) { try { if ((await fetch(S.base + 'health')).ok) return; } catch (e) { } await sleep(150); } throw new Error('serveur non démarré'); };
   S.stop = () => new Promise(ok => { if (!S.proc || S.proc.exitCode !== null) return ok(); S.proc.once('exit', ok); S.proc.kill(); });
+  S.drop = async () => { await S.stop(); PG.dropSchema(schema); };
   await S.start();
   // h : en-têtes réseau simulés (X-Forwarded-For, CF-Connecting-IP…) ; dev : cookie d'appareil présenté
   S.login = async (l, pw, h, dev) => { const t = Date.now(); const headers = Object.assign({ 'Content-Type': 'application/json', 'X-BBL': '1' }, typeof h === 'string' ? { 'X-Forwarded-For': h } : (h || {}));
@@ -37,14 +38,14 @@ async function boot(extra, accounts) {
     return { status: r.status, body: await r.json().catch(() => null) }; };
   let n = 0; for (const l of (accounts || ACCOUNTS)) { const ip = '10.9.0.' + (++n);
     const r = await S.login(l, creds[l], { 'X-Forwarded-For': ip, 'CF-Connecting-IP': ip }); assert.equal(r.status, 200, l); assert.equal((await S.call('password', r.cookie, { old: creds[l], password: PW(l) })).status, 200); }
-  S.db = q => { const d = new DatabaseSync(path.join(data, 'bbl.db'), { readOnly: true }); try { return q(d); } finally { d.close(); } };
-  S.schema = () => S.db(d => JSON.stringify(d.prepare('SELECT type, name, sql FROM sqlite_master ORDER BY name').all()));
+  S.db = q => q(PG.sqlite(schema));
+  S.schema = () => PG.schemaOf(schema);
   S.users = () => S.db(d => JSON.stringify(d.prepare('SELECT id, login, display, role, ref, salt, hash, active, must_change, created FROM users ORDER BY id').all()));
   return S;
 }
 let S, SCHEMA0, USERS0;
 test.before(async () => { S = await boot(VERIFIED); SCHEMA0 = S.schema(); USERS0 = S.users(); });
-test.after(async () => { if (S) await S.stop(); });
+test.after(async () => { if (S) await S.drop(); });
 
 /* ---------- comportements, configuration d'adresse vérifiée ---------- */
 test('faux blocage — IP partagée : les erreurs d’autres utilisateurs ne refusent jamais un bon mot de passe', async () => {
@@ -165,7 +166,7 @@ test('sans proxy déclaré (TRUST_PROXY absent) : les en-têtes d’adresse four
   try { const r = await spoofCampaign(T, i => ({ 'X-Forwarded-For': '9.9.' + (i % 20) + '.1', 'CF-Connecting-IP': '8.8.' + (i % 20) + '.1' }));
     assert.equal(r.status, 200, 'aucune attaque répartie fabriquée : ' + r.error); assert.match(T.out, /Connexion refusée koffi 127\.0\.0\.1 mot de passe incorrect/);
     assert.ok(!/Connexion refusée koffi (9\.9|8\.8)\./.test(T.out), 'adresses inventées jamais retenues'); }
-  finally { await T.stop(); }
+  finally { await T.drop(); }
 });
 
 test('TRUST_PROXY sans source configurée : adresse « non vérifiée », échec sécurisé (ralentissement, jamais de blocage ni de confiance par adresse)', async () => {
@@ -174,7 +175,7 @@ test('TRUST_PROXY sans source configurée : adresse « non vérifiée », échec
     assert.equal(r.status, 200, 'pas de blocage fabriqué avec de fausses adresses : ' + r.error); assert.ok(r.ms >= UNIT, 'compte ralenti');
     assert.match(T.out, /Proxy : adresse NON VÉRIFIÉE — source de l’adresse non configurée/); assert.match(T.out, /Connexion refusée koffi adresse non vérifiée mot de passe incorrect/);
     assert.ok(!/Blocage du compte koffi/.test(T.out)); assert.ok(!/Connexion refusée koffi 9\.9\./.test(T.out)); }
-  finally { await T.stop(); }
+  finally { await T.drop(); }
 });
 
 test('CLIENT_IP_HEADER=cf-connecting-ip : en-tête de Cloudflare retenu, X-Forwarded-For ignoré, en-tête absent = non vérifiée', async () => {
@@ -183,7 +184,7 @@ test('CLIENT_IP_HEADER=cf-connecting-ip : en-tête de Cloudflare retenu, X-Forwa
     assert.match(T.out, /Connexion refusée koffi 41\.66\.1\.2 mot de passe incorrect/);
     await T.login('koffi', 'b', { 'X-Forwarded-For': '6.6.6.6' }); assert.match(T.out, /Connexion refusée koffi adresse non vérifiée mot de passe incorrect/);
     await T.login('koffi', 'c', { 'CF-Connecting-IP': '<script>' }); assert.ok(!T.out.includes('<script>'), 'valeur illisible écartée'); }
-  finally { await T.stop(); }
+  finally { await T.drop(); }
 });
 
 test('TRUSTED_PROXY_HOPS=2 : n-ième entrée depuis la droite ; entrée ajoutée par le client à gauche ignorée ; en-tête incomplet = non vérifiée', async () => {
@@ -191,15 +192,15 @@ test('TRUSTED_PROXY_HOPS=2 : n-ième entrée depuis la droite ; entrée ajoutée
   try { await T.login('koffi', 'a', '6.6.6.6, 41.66.1.2, 172.70.1.1'); assert.match(T.out, /Connexion refusée koffi 41\.66\.1\.2 mot de passe incorrect/);
     await T.login('koffi', 'b', '41.66.1.3'); assert.match(T.out, /Connexion refusée koffi adresse non vérifiée mot de passe incorrect/);
     const r = await spoofCampaign(T, i => '9.9.' + (i % 20) + '.1, 41.66.1.2, 172.70.1.1'); assert.equal(r.status, 200, 'une seule vraie adresse : pas d’attaque répartie'); }
-  finally { await T.stop(); }
+  finally { await T.drop(); }
 });
 
 test('configuration invalide : le serveur refuse de démarrer plutôt que d’interpréter l’en-tête au hasard', async () => {
   for (const bad of [{ TRUST_PROXY: '1', CLIENT_IP_HEADER: 'x-forwarded-for' }, { TRUST_PROXY: '1', TRUSTED_PROXY_HOPS: 'abc' }, { TRUST_PROXY: '1', TRUSTED_PROXY_HOPS: '9' },
     { TRUST_PROXY: '1', CLIENT_IP_HEADER: 'cf-connecting-ip', TRUSTED_PROXY_HOPS: '1' } /* R5 : deux sources à la fois */]) {
-    const data = fs.mkdtempSync(path.join(os.tmpdir(), 'bbl-bad-')); const env = Object.assign({}, process.env, { DATA_DIR: data, PORT: '1', NODE_NO_WARNINGS: '1', REPORTS_DISABLED: '1' }, bad); delete env.RENDER;
+    const data = fs.mkdtempSync(path.join(os.tmpdir(), 'bbl-bad-')); const schema = PG.newSchema('bad'); const env = Object.assign({}, process.env, { DATA_DIR: data, PORT: '1', NODE_NO_WARNINGS: '1', REPORTS_DISABLED: '1' }, PG.pgEnv(schema), bad); delete env.RENDER;
     execFileSync(process.execPath, [path.join(ROOT, 'server/server.js'), '--init'], { env: Object.assign({}, env, { CLIENT_IP_HEADER: '', TRUSTED_PROXY_HOPS: '' }), stdio: 'pipe' });
-    const r = spawnSync(process.execPath, [path.join(ROOT, 'server/server.js')], { env, encoding: 'utf8', timeout: 15000 });
+    const r = spawnSync(process.execPath, [path.join(ROOT, 'server/server.js')], { env, encoding: 'utf8', timeout: 15000 }); PG.dropSchema(schema);
     assert.equal(r.status, 1, JSON.stringify(bad)); assert.match(r.stderr, /CLIENT_IP_HEADER non pris en charge|TRUSTED_PROXY_HOPS doit être un entier|définis ensemble : choisissez une seule source/); }
 });
 
@@ -230,7 +231,7 @@ test('R2 — adresse non vérifiée : pas d’annonce prématurée de fin de ral
     assert.ok(!/Fin de ralentissement du compte koffi/.test(T.out), 'le ralentissement est toujours actif : aucune fin annoncée');
     const r = await T.login('koffi', PW('koffi'), '9.9.9.99'); assert.equal(r.status, 200); assert.ok(r.ms >= UNIT, 'toujours ralenti');
     assert.equal((T.out.match(/Ralentissement du compte koffi/g) || []).length, 1, 'début du ralentissement journalisé une seule fois'); }
-  finally { await T.stop(); }
+  finally { await T.drop(); }
 });
 
 /* ---------- durée de vie : expiration, redémarrage ---------- */
@@ -250,5 +251,5 @@ test('expiration de la confiance, déblocage automatique et persistance après r
     assert.equal((await T.login('koffi', PW('koffi'), '132.0.0.4')).status, 200, 'accès rétabli automatiquement');
     await sleep(3000); // confiance expirée (11 s pour le test, 30 jours en production)
     assert.equal(T.db(d => d.prepare("SELECT COUNT(*) n FROM login_fail WHERE k=?").get('dev:koffi|' + require('node:crypto').createHash('sha256').update(h2.dev).digest('hex')).n), 0, 'jeton expiré purgé');
-  } finally { await T.stop(); }
+  } finally { await T.drop(); }
 });

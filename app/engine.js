@@ -2,9 +2,9 @@
    Ce fichier contient TOUTES les règles de gestion (stocks, ventes, encaissements, commissions,
    défectueux, contrats, réseaux, droits). Il est exécuté :
      - dans le navigateur en mode local (une seule machine, localStorage) ;
-     - sur le serveur Node en mode serveur (source de vérité, base SQLite).
+     - sur le serveur Node en mode serveur (source de vérité, base PostgreSQL).
    Chaque opération passe par runCommand(cmd, payload, actor) : contrôle des droits, contrôle
-   des données, application atomique (le serveur travaille sur une copie et ne valide qu'en cas de succès).
+   des données, application atomique (le serveur enregistre les modifications et les annule en cas d'erreur).
 */
 'use strict';
 var ENGINE_VERSION = 7;
@@ -63,6 +63,8 @@ var packs = function (units, sku) { var u = P(sku).upp; var k = Math.floor(units
 var S = null;             // état métier
 var ACTOR = null;         // acteur de l'opération en cours {role, ref, name}
 var SEEDING = false;      // génération de données de démonstration (pas de notification / journal)
+var TXHOOK = null;        // serveur : { savepoint(), rollbackTo(sp) } du suivi des modifications (server/tracker.js)
+function setTxHook(h) { TXHOOK = h || null; }
 function bindState(st) { S = st; PRODUCTS = (S && S.products && S.products.length) ? S.products : clone(DEFAULT_PRODUCTS); return S; }
 
 /* ---------- Libellés et motifs ---------- */
@@ -677,8 +679,11 @@ var CMD = {
   mvApprove: function (p, a) { needRole(a, ['manager', 'gest']); var m = mv(p.id); if (a.role === 'gest') must(m.from === actorLoc(a) && m.type !== T_ADJ, 'Vous ne validez que les envois depuis votre propre stock.'); approveMove(m); return { msg: m.id + ' approuvé' + (m.status === 'approuvé' ? ' : stock réservé, l’expéditeur peut préparer l’envoi' : m.status === 'en transit' ? ' : à réceptionner au dépôt' : ' et appliqué') }; },
   mvRefuse: function (p, a) { needRole(a, ['manager', 'gest']); var m = mv(p.id); if (a.role === 'gest') must(m.from === actorLoc(a) && m.type !== T_ADJ, 'Vous ne traitez que les demandes adressées à votre stock.'); refuseMove(m, str(p.reason, 300)); return { msg: 'Mouvement refusé — le demandeur est notifié' }; },
   mvBatch: function (p, a) { needRole(a, ['manager']); var ok = 0, ko = [];
-    (p.ids || []).forEach(function (id) { var m = S.moves.find(function (x) { return x.id === id; }); if (!m) return; var snap = JSON.stringify(S);
-      try { approveMove(m, 'Approuvé (validation groupée)'); ok++; } catch (e) { if (!e.biz) throw e; var keep = JSON.parse(snap); Object.keys(keep).forEach(function (k) { S[k] = keep[k]; }); bindState(S); ko.push(id + ' : ' + e.message); } });
+    (p.ids || []).forEach(function (id) { var m = S.moves.find(function (x) { return x.id === id; }); if (!m) return;
+      // retour arrière d'un mouvement bloqué : point de reprise du serveur (sans copie de l'état) ou, dans le navigateur, copie JSON
+      var sp = TXHOOK ? TXHOOK.savepoint() : null, snap = TXHOOK ? null : JSON.stringify(S);
+      try { approveMove(m, 'Approuvé (validation groupée)'); ok++; } catch (e) { if (!e.biz) throw e;
+        if (TXHOOK) TXHOOK.rollbackTo(sp); else { var keep = JSON.parse(snap); Object.keys(keep).forEach(function (k) { S[k] = keep[k]; }); bindState(S); } ko.push(id + ' : ' + e.message); } });
     return { msg: ok + ' mouvement(s) approuvé(s)' + (ko.length ? ' · ' + ko.length + ' bloqué(s) : ' + ko.join(' | ') : ''), ko: ko }; },
   mvShip: function (p, a) { var m = mv(p.id); must(ownsLoc(a, m.from) || (isMgr(a) && m.from === 'dir'), 'Seul le détenteur du stock expéditeur peut expédier.'); shipMove(m); return { msg: m.id + ' expédié : stock débité, marchandise en transit' }; },
   mvReceive: function (p, a) { var m = mv(p.id);
@@ -883,32 +888,53 @@ function runCommand(cmd, payload, actor) {
   payload = payload || {};
   // idempotence : une opération retransmise (hors connexion, réponse perdue) n'est appliquée qu'une seule fois
   var op = payload.opId ? String(payload.opId).slice(0, 60) : null; S.opLog = S.opLog || [];
-  if (op && S.opLog.indexOf(op) >= 0) return { dup: true, quiet: false, msg: 'Opération déjà synchronisée (aucun doublon créé)' };
+  // journal anti-doublon : une ligne { op } par opération (le serveur n'enregistre ainsi que la ligne ajoutée, pas les 20 000 précédentes)
+  if (S.opLog.length && typeof S.opLog[0] !== 'object') S.opLog = S.opLog.map(function (x) { return { op: x }; });
+  if (op && S.opLog.some(function (x) { return x.op === op; })) return { dup: true, quiet: false, msg: 'Opération déjà synchronisée (aucun doublon créé)' };
   var prev = ACTOR; ACTOR = { role: actor.role, ref: actor.ref, name: actor.name || null };
   try { ACTOR.name = actorName(ACTOR) + (actor.login ? ' [' + actor.login + ']' : ''); var r = f(payload, ACTOR) || {};
-    if (op) { S.opLog.push(op); if (S.opLog.length > 20000) S.opLog.splice(0, S.opLog.length - 20000); } return r; }
+    if (op) { S.opLog.push({ op: op }); if (S.opLog.length > 20000) S.opLog.splice(0, S.opLog.length - 20000); } return r; }
   finally { ACTOR = prev; }
 }
 
-/* ============ Vue filtrée par profil (le serveur n'envoie que les données autorisées) ============ */
-function viewFor(st, a) {
-  if (a.role === 'manager') return st; // DCM : vue nationale à 360° (administration)
+/* ============ Vue filtrée par profil (le serveur n'envoie que les données autorisées) ============
+   Chaque profil est décrit par :
+   - des RÈGLES par grande collection (R.colls[clé] = { f: filtre ligne par ligne, m: transformation, tail: n dernières lignes }),
+     utilisées ici pour la vue complète ET par le serveur pour n'envoyer que les lignes modifiées (synchronisation par différences) ;
+   - R.pass : les collections sans règle sont transmises telles quelles (profils à vue nationale) ;
+   - le reste de la vue (petites collections et documents), calculé directement ;
+   - R.sig : résumé du périmètre (si le périmètre change, le serveur renvoie la vue complète).
+   viewParts(st, a, true) calcule la vue SANS appliquer les règles (collections à règle laissées vides) : c'est le serveur qui les applique. */
+var NONE = { f: function () { return false; } };
+var setOf = function (arr) { var o = {}; arr.forEach(function (x) { o[x] = 1; }); return function (k) { return !!o[k]; }; };
+function ruleSrc(rule, arr) { var rows = (arr || []).filter(rule.f); if (rule.tail && rows.length > rule.tail) rows = rows.slice(rows.length - rule.tail); return rows; }
+function ruleRows(rule, arr) { var rows = ruleSrc(rule, arr); return rule.m ? rows.map(rule.m) : rows; }
+function viewFor(st, a) { return viewParts(st, a, false).v; }
+function viewRules(st, a) { return viewParts(st, a, true).R; }
+function viewParts(st, a, light) {
+  if (a.role === 'manager') return { v: st, R: null }; // DCM : vue nationale à 360° (administration)
   var prev = S; bindState(st);
   try {
-    if (a.role === 'dg') { var dgv = Object.assign({}, st); dgv.notifs = st.notifs.filter(function (n) { return n.to === 'dg'; }); dgv.opLog = []; dgv.role = 'dg'; return dgv; } // DG : 360°, ses seules notifications
-    if (a.role === 'gsenior' || a.role === 'gest') return gestView(st, a);
+    var R = { pass: false, colls: {}, sig: [a.role, a.ref] }, v;
+    var fill = function () { Object.keys(R.colls).forEach(function (k) { v[k] = light ? [] : ruleRows(R.colls[k], st[k]); }); };
+    // vue construite à partir d'un état vierge : date de mise à niveau de l'état réel (et non l'heure du calcul de la vue, qui changerait à chaque appel)
+    var done = function () { fill(); if (!R.pass) v.upgradedAt = st.upgradedAt; R.sig = JSON.stringify(R.sig); return { v: v, R: R }; };
+    var toIs = function (k) { return { f: function (n) { return n.to === k; } }; };
+    if (a.role === 'dg') { R.pass = true; R.colls.notifs = toIs('dg'); R.colls.opLog = NONE; v = Object.assign({}, st); v.role = 'dg'; return done(); } // DG : 360°, ses seules notifications
+    if (a.role === 'gsenior') { R.pass = true; R.colls.notifs = toIs('gsenior'); R.colls.opLog = NONE; v = Object.assign({}, st); v.vis = emptyVis(st); v.role = 'gsenior'; return done(); }
+    if (a.role === 'gest') return gestParts(st, a, R, done, function (x) { v = x; });
     if (a.role === 'daf') { // DAF : vue nationale financière, logistique et visibilité en consultation ; pas d'horaires terrain (annexe), pas de journal hors finance
-      var d = Object.assign({}, st); d.visits = st.visits.map(function (v) { return { id: v.id, pdv: v.pdv, by: v.by, ts: v.ts, result: v.result, status: v.status, sale: v.sale, vis: v.vis }; });
-      d.audit = []; d.notifs = st.notifs.filter(function (n) { return n.to === 'daf'; }); d.role = 'daf'; return d; }
+      R.pass = true; R.colls.visits = { f: function () { return true; }, m: function (x) { return { id: x.id, pdv: x.pdv, by: x.by, ts: x.ts, result: x.result, status: x.status, sale: x.sale, vis: x.vis }; } };
+      R.colls.audit = NONE; R.colls.notifs = toIs('daf'); v = Object.assign({}, st); v.role = 'daf'; return done(); }
     if (a.role === 'rcom') { // Directrice Communication : module visibilité national uniquement, aucun droit commercial ou financier
-      var r = blankState(st.demo); r.v = st.v; r.created = st.created; r.vis = st.vis; r.role = 'rcom'; r.params = { gpsMaxDist: st.params.gpsMaxDist };
-      r.pdvs = st.pdvs.map(function (p) { return { id: p.id, code: p.code, name: p.name, type: p.type, city: p.city, commune: p.commune, org: p.org, com: p.com, x: p.x, y: p.y, lat: p.lat, lng: p.lng, classe: p.classe, created: p.created, demoPos: p.demoPos }; });
-      r.orgs = st.orgs.map(function (o) { return { id: o.id, type: o.type, name: o.name, city: o.city, com: o.com, partner: o.partner }; });
-      r.users = st.users.map(function (u) { return { id: u.id, name: u.name, role: u.role, org: u.org, city: u.city, status: u.status }; });
-      r.visits = st.visits.filter(function (v) { return v.vis; }).map(function (v) { return { id: v.id, pdv: v.pdv, by: v.by, ts: v.ts, vis: v.vis, photoId: v.photoId }; });
-      r.notifs = st.notifs.filter(function (n) { return n.to === 'rcom'; }); r.audit = []; return r; }
-    var v = blankState(st.demo); v.v = st.v; v.params = st.params; v.products = st.products; v.created = st.created;
-    var inSet = function (arr) { var o = {}; arr.forEach(function (x) { o[x] = 1; }); return function (k) { return !!o[k]; }; };
+      v = blankState(st.demo); v.v = st.v; v.created = st.created; v.vis = st.vis; v.role = 'rcom'; v.params = { gpsMaxDist: st.params.gpsMaxDist };
+      var all = function () { return true; };
+      R.colls.pdvs = { f: all, m: function (p) { return { id: p.id, code: p.code, name: p.name, type: p.type, city: p.city, commune: p.commune, org: p.org, com: p.com, x: p.x, y: p.y, lat: p.lat, lng: p.lng, classe: p.classe, created: p.created, demoPos: p.demoPos }; } };
+      R.colls.orgs = { f: all, m: function (o) { return { id: o.id, type: o.type, name: o.name, city: o.city, com: o.com, partner: o.partner }; } };
+      R.colls.users = { f: all, m: function (u) { return { id: u.id, name: u.name, role: u.role, org: u.org, city: u.city, status: u.status }; } };
+      R.colls.visits = { f: function (x) { return x.vis; }, m: function (x) { return { id: x.id, pdv: x.pdv, by: x.by, ts: x.ts, vis: x.vis, photoId: x.photoId }; } };
+      R.colls.notifs = toIs('rcom'); R.colls.audit = NONE; return done(); }
+    v = blankState(st.demo); v.v = st.v; v.params = st.params; v.products = st.products; v.created = st.created;
     var locs = [], orgIds = [], pdvIds = [], userIds = ['mgr1'];
     if (a.role === 'commercial') { var mine = st.orgs.filter(function (o) { return o.com === a.ref; }).map(function (o) { return o.id; }); orgIds = mine; locs = ['com:' + a.ref].concat(mine.map(function (x) { return 'org:' + x; }));
       pdvIds = st.pdvs.filter(function (p) { return p.com === a.ref || mine.indexOf(p.org) >= 0; }).map(function (p) { return p.id; }); userIds.push(a.ref); }
@@ -918,36 +944,37 @@ function viewFor(st, a) {
       pdvIds = st.pdvs.filter(function (p) { return p.org === oid || (a.role !== 'cdi' && kids.indexOf(p.org) >= 0); }).map(function (p) { return p.id; });
       st.users.forEach(function (u) { if (u.org === oid || u.id === me.com || (u.role === 'GEST' && me.pf && u.pf === me.pf && u.status !== 'inactif')) userIds.push(u.id); }); } // + sa gestionnaire (qui l'approvisionne)
     else if (a.role === 'pdv') { var x = pdv(a.ref) || {}; orgIds = [x.org]; locs = ['org:' + x.org]; pdvIds = [a.ref]; userIds.push(x.com); }
-    var L = inSet(locs), O = inSet(orgIds), PV = inSet(pdvIds), U = inSet(userIds);
+    var L = setOf(locs), O = setOf(orgIds), PV = setOf(pdvIds), U = setOf(userIds);
+    var myLoc = actorLoc(a), myPartner = (org(a.ref) || {}).partner;
+    var sk = a.role === 'pdv' ? [] : scopeKeys(a) || []; var SK = setOf(sk);
+    var NK = setOf(notifKeysOf(a));
+    R.sig.push(locs, orgIds, pdvIds, userIds, myLoc, myPartner || null, sk, notifKeysOf(a));
     v.orgs = st.orgs.filter(function (o) { return o.id === 'dir' || O(o.id); });
     v.users = st.users.filter(function (u) { return U(u.id); });
-    v.pdvs = st.pdvs.filter(function (p) { return PV(p.id); });
-    v.contracts = st.contracts.filter(function (c) { return O(c.org) && (a.role !== 'pdv') && c.org !== (org(a.ref) || {}).partner; });
+    R.colls.pdvs = { f: function (p) { return PV(p.id); } }; // fiche PDV mise à jour à chaque vente : ligne par ligne
+    v.contracts = st.contracts.filter(function (c) { return O(c.org) && (a.role !== 'pdv') && c.org !== myPartner; });
     v.attachHist = []; v.stock = {}; ['res', 'quar', 'defst', 'lit'].forEach(function (k) { v[k] = {}; });
     locs.forEach(function (l) { if (st.stock[l]) v.stock[l] = st.stock[l]; ['res', 'quar', 'defst', 'lit'].forEach(function (k) { if (st[k] && st[k][l]) v[k][l] = st[k][l]; }); });
-    var myLoc = actorLoc(a);
-    v.moves = st.moves.filter(function (m) { return L(m.from) || L(m.to) || PV(m.to); }).map(function (m) {
+    R.colls.moves = { f: function (m) { return L(m.from) || L(m.to) || PV(m.to); }, m: function (m) {
       if (a.role === 'pdv' && m.to !== a.ref) return { id: m.id, ts: m.ts, type: m.type, from: m.from, to: '—', status: m.status, lines: m.lines, noStock: m.noStock, hist: [], by: '—' };
       if (a.role === 'cdi') return { id: m.id, ts: m.ts, type: m.type, from: m.from, to: m.to, status: m.status, lines: m.lines, noStock: m.noStock, hist: [], by: m.by, sale: m.sale };
-      return m; });
-    var sellerOk = function (s) { return L(s.seller) || PV(s.buyer) || (a.role === 'commercial' && s.by === a.ref); };
-    v.sales = a.role === 'pdv' ? st.sales.filter(function (s) { return s.buyer === a.ref; }).map(function (s) { return { id: s.id, ts: s.ts, seller: s.seller, buyer: s.buyer, lines: s.lines.map(function (l) { return { sku: l.sku, units: l.units, price: l.price, total: l.total }; }), amount: s.amount, packs: s.packs, deliv: s.deliv, status: '', reversed: 0, kind: s.kind }; })
-      : a.role === 'cdi' ? st.sales.filter(function (s) { return s.seller === myLoc && s.agent === a.ref; }) : st.sales.filter(sellerOk);
-    var saleIds = inSet(v.sales.map(function (s) { return s.id; }));
-    if (a.role === 'distributeur' || a.role === 'partenaire') { v.comm = st.comm.filter(function (c) { return c.ben === a.ref || (c.type === 'indirecte' && c.ben === a.ref); });
-      v.versements = st.versements.filter(function (x) { return x.org === a.ref; }); v.payments = st.payments.filter(function (x) { return x.ben === a.ref; });
-      v.supplies = st.supplies.filter(function (x) { return O(x.org); }); v.avoirs = st.avoirs.filter(function (x) { return x.org === a.ref; });
-      // créances des distributeurs rattachés : agrégées (sans le détail des versements)
-      v.orders = st.orders.filter(function (x) { return x.org === a.ref; }); }
-    else { v.comm = []; v.versements = []; v.payments = []; v.supplies = []; v.avoirs = []; v.orders = a.role === 'pdv' ? st.orders.filter(function (x) { return x.pdv === a.ref; }) : a.role === 'commercial' ? st.orders.filter(function (x) { return O(x.org); }) : []; }
-    void saleIds;
+      return m; } };
+    if (a.role === 'pdv') R.colls.sales = { f: function (s) { return s.buyer === a.ref; }, m: function (s) { return { id: s.id, ts: s.ts, seller: s.seller, buyer: s.buyer, lines: s.lines.map(function (l) { return { sku: l.sku, units: l.units, price: l.price, total: l.total }; }), amount: s.amount, packs: s.packs, deliv: s.deliv, status: '', reversed: 0, kind: s.kind }; } };
+    else if (a.role === 'cdi') R.colls.sales = { f: function (s) { return s.seller === myLoc && s.agent === a.ref; } };
+    else R.colls.sales = { f: function (s) { return L(s.seller) || PV(s.buyer) || (a.role === 'commercial' && s.by === a.ref); } };
+    if (a.role === 'distributeur' || a.role === 'partenaire') {
+      R.colls.comm = { f: function (c) { return c.ben === a.ref; } };
+      R.colls.versements = { f: function (x) { return x.org === a.ref; } }; R.colls.payments = { f: function (x) { return x.ben === a.ref; } };
+      R.colls.supplies = { f: function (x) { return O(x.org); } }; R.colls.avoirs = { f: function (x) { return x.org === a.ref; } };
+      R.colls.orders = { f: function (x) { return x.org === a.ref; } }; }
+    else { R.colls.comm = NONE; R.colls.versements = NONE; R.colls.payments = NONE; R.colls.supplies = NONE; R.colls.avoirs = NONE;
+      R.colls.orders = a.role === 'pdv' ? { f: function (x) { return x.pdv === a.ref; } } : a.role === 'commercial' ? { f: function (x) { return O(x.org); } } : NONE; }
     // visites (horaires) : commercial = propre activité + réseau rattaché ; structure = propre + ses commerciaux ; commercial externe = individuel
-    var sk = a.role === 'pdv' ? [] : scopeKeys(a) || []; var SK = inSet(sk);
-    v.visits = st.visits.filter(function (x) { return SK(x.by); });
+    R.colls.visits = { f: function (x) { return SK(x.by); } };
     sk.forEach(function (k) { if (k.indexOf('org:') < 0 && !U(k)) { var uu = user(k); if (uu) v.users.push(uu); } });
     // module visibilité filtré (21.14) : catalogue complet ; stocks, dotations, déploiements, constats et besoins du périmètre
-    var vlocs = sk.map(keyToLoc).filter(Boolean); var VL = inSet(vlocs); var V0 = st.vis || visBlank();
-    var visPdv = a.role === 'commercial' ? PV : inSet(st.pdvs.filter(function (p) { return a.role === 'pdv' ? false : p.org === (a.role === 'cdi' ? (user(a.ref) || {}).org : a.ref); }).map(function (p) { return p.id; }));
+    var vlocs = sk.map(keyToLoc).filter(Boolean); var VL = setOf(vlocs); var V0 = st.vis || visBlank();
+    var visPdv = a.role === 'commercial' ? PV : setOf(st.pdvs.filter(function (p) { return a.role === 'pdv' ? false : p.org === (a.role === 'cdi' ? (user(a.ref) || {}).org : a.ref); }).map(function (p) { return p.id; }));
     var mineOnly = a.role === 'cdi';
     v.vis = { gammes: V0.gammes, types: V0.types, catalog: V0.catalog, stock: {}, ledger: (V0.ledger || []).filter(function (e) { return VL(e.loc); }).slice(-2000),
       dotations: V0.dotations.filter(function (d) { return VL(d.from) || VL(d.to); }),
@@ -959,19 +986,19 @@ function viewFor(st, a) {
     // libellés des expéditeurs / destinataires visibles
     v.vis.dotations.forEach(function (d) { [d.from, d.to].forEach(function (l) { if (l.indexOf('com:') === 0 || l.indexOf('cdi:') === 0) { var uu = user(l.slice(4)); if (uu && !v.users.some(function (z) { return z.id === uu.id; })) v.users.push({ id: uu.id, name: uu.name, role: uu.role, org: uu.org, city: uu.city }); }
       if (l.indexOf('org:') === 0 && !v.orgs.some(function (o) { return o.id === l.slice(4); })) { var oo = org(l.slice(4)); if (oo) v.orgs.push({ id: oo.id, type: oo.type, name: oo.name, city: oo.city, com: oo.com, partner: oo.partner }); } }); });
-    v.defects = st.defects.filter(function (d) { return L(d.loc); });
-    v.losses = st.losses.filter(function (l) { return L(l.loc); });
-    v.alerts = st.alerts.filter(function (al) { return PV(al.target) || L(al.target); });
-    v.notifs = st.notifs.filter(function (n) { return notifKeysOf(a).indexOf(n.to) >= 0; });
+    R.colls.defects = { f: function (d) { return L(d.loc); } };
+    R.colls.losses = { f: function (l) { return L(l.loc); } };
+    R.colls.alerts = { f: function (al) { return PV(al.target) || L(al.target); } };
+    R.colls.notifs = { f: function (n) { return NK(n.to); } };
     v.targets = {}; Object.keys(st.targets).forEach(function (k) { if (k === a.ref || O(k) || U(k)) v.targets[k] = st.targets[k]; });
-    v.ledger = (st.ledger || []).filter(function (e) { return L(e.loc); }).slice(-3000);
+    R.colls.ledger = { f: function (e) { return L(e.loc); }, tail: 3000 };
     if (a.role === 'commercial') { // « Mes distributeurs / partenaires » (consultation) : nom du portefeuille et des gestionnaires de chaque structure supervisée
       var pfs = {}; v.orgs.forEach(function (o) { if (o.pf) pfs[o.pf] = 1; });
       v.portfolios = (st.portfolios || []).filter(function (p) { return pfs[p.id]; }).map(function (p) { return { id: p.id, name: p.name }; });
       st.users.forEach(function (u) { if (u.role === 'GEST' && u.status !== 'inactif' && pfs[u.pf] && !v.users.some(function (z) { return z.id === u.id; })) v.users.push({ id: u.id, name: u.name, role: u.role, pf: u.pf, phone: u.phone, status: u.status }); }); }
-    v.audit = []; v.cancelled = []; v.anomalies = [];
+    R.colls.audit = NONE; R.colls.cancelled = NONE; R.colls.anomalies = NONE;
     v.session = {}; v.role = a.role;
-    return v;
+    return done();
   } finally { S = prev; if (prev) bindState(prev); }
 }
 
@@ -1507,31 +1534,57 @@ function gestForLink(id) { var g = user(id); must(g && g.role === 'GEST' && g.st
   must(g.pf && pfById(g.pf), 'Ce gestionnaire n’a pas de portefeuille : attribuez-lui d’abord un portefeuille (Paramètres › Comptes).'); return g; }
 var emptyVis = function (st) { var V = st.vis || visBlank(); return { gammes: V.gammes, types: V.types, catalog: [], stock: {}, dotations: [], deployments: [], obs: [], needs: [], ledger: [] }; };
 /* vues des gestionnaires (le module visibilité n'est pas ouvert aux gestionnaires : 21.14 « aucun accès spécifique à ce stade ») */
-function gestView(st, a) {
-  if (a.role === 'gsenior') { var g = Object.assign({}, st); g.notifs = st.notifs.filter(function (n) { return n.to === 'gsenior'; }); g.vis = emptyVis(st); g.opLog = []; g.role = 'gsenior'; return g; }
-  var pf = pfOf(a); var oids = pfOrgIds(pf); var set = function (arr) { var o = {}; arr.forEach(function (x) { o[x] = 1; }); return function (k) { return !!o[k]; }; };
-  var O = set(oids), locs = oids.map(function (x) { return 'org:' + x; }).concat(pf ? ['gst:' + a.ref] : []), L = set(locs); // + son propre stock
-  var pdvIds = st.pdvs.filter(function (p) { return O(p.org); }).map(function (p) { return p.id; }), PV = set(pdvIds);
-  var cdis = st.users.filter(function (u) { return u.role === 'CDI' && O(u.org); }).map(function (u) { return u.id; }), K = set(locs.concat(cdis));
-  var v = blankState(st.demo); v.v = st.v; v.params = st.params; v.products = st.products; v.created = st.created; v.role = 'gest';
+function gestParts(st, a, R, done, setV) {
+  var pf = pfOf(a); var oids = pfOrgIds(pf);
+  var O = setOf(oids), locs = oids.map(function (x) { return 'org:' + x; }).concat(pf ? ['gst:' + a.ref] : []), L = setOf(locs); // + son propre stock
+  var pdvIds = st.pdvs.filter(function (p) { return O(p.org); }).map(function (p) { return p.id; }), PV = setOf(pdvIds);
+  var cdis = st.users.filter(function (u) { return u.role === 'CDI' && O(u.org); }).map(function (u) { return u.id; }), K = setOf(locs.concat(cdis));
+  var v = blankState(st.demo); setV(v); v.v = st.v; v.params = st.params; v.products = st.products; v.created = st.created; v.role = 'gest';
   v.portfolios = (st.portfolios || []).filter(function (p) { return p.id === pf; });
   v.orgs = st.orgs.filter(function (o) { return o.id === 'dir' || O(o.id); });
   var refs = {}; v.orgs.forEach(function (o) { if (o.com) refs[o.com] = 1; });
   v.users = st.users.filter(function (u) { return u.id === 'mgr1' || u.id === a.ref || refs[u.id] || cdis.indexOf(u.id) >= 0 || (u.role === 'GEST' && pf && u.pf === pf); });
-  v.pdvs = st.pdvs.filter(function (p) { return PV(p.id); }); v.contracts = st.contracts.filter(function (c) { return O(c.org); }); v.attachHist = st.attachHist.filter(function (h) { return O(h.org); });
+  R.colls.pdvs = { f: function (p) { return PV(p.id); } }; R.colls.contracts = { f: function (c) { return O(c.org); } }; R.colls.attachHist = { f: function (h) { return O(h.org); } };
   v.stock = {}; ['res', 'quar', 'defst', 'lit'].forEach(function (k) { v[k] = {}; });
   // stocks visibles : ses structures + les commerciaux BBL qui les supervisent (consultation seule)
   locs.concat(Object.keys(refs).map(function (id) { return 'com:' + id; })).forEach(function (l) { if (st.stock[l]) v.stock[l] = st.stock[l]; ['res', 'quar', 'defst', 'lit'].forEach(function (k) { if (st[k] && st[k][l]) v[k][l] = st[k][l]; }); });
-  v.moves = st.moves.filter(function (m) { return L(m.from) || L(m.to) || PV(m.to); });
-  v.sales = st.sales.filter(function (s) { return L(s.seller) || PV(s.buyer); });
-  v.versements = st.versements.filter(function (x) { return O(x.org); }); v.comm = st.comm.filter(function (c) { return O(c.ben); }); v.payments = st.payments.filter(function (x) { return O(x.ben); });
-  v.supplies = st.supplies.filter(function (x) { return O(x.org); }); v.avoirs = st.avoirs.filter(function (x) { return O(x.org); }); v.orders = st.orders.filter(function (x) { return O(x.org); });
-  v.cancelled = (st.cancelled || []).filter(function (c) { return c.sale && (L(c.sale.seller) || PV(c.sale.buyer)); });
-  v.visits = st.visits.filter(function (x) { return PV(x.pdv) || K(x.by); });
-  v.defects = st.defects.filter(function (d) { return L(d.loc); }); v.losses = st.losses.filter(function (l) { return L(l.loc); });
-  v.alerts = st.alerts.filter(function (al) { return PV(al.target) || L(al.target); }); v.notifs = st.notifs.filter(function (n) { return n.to === a.ref; });
-  v.targets = {}; oids.forEach(function (k) { if (st.targets[k]) v.targets[k] = st.targets[k]; }); v.ledger = (st.ledger || []).filter(function (e) { return L(e.loc); }).slice(-3000);
-  v.audit = []; v.anomalies = []; v.vis = emptyVis(st); v.session = {}; return v;
+  R.colls.moves = { f: function (m) { return L(m.from) || L(m.to) || PV(m.to); } };
+  R.colls.sales = { f: function (s) { return L(s.seller) || PV(s.buyer); } };
+  R.colls.versements = { f: function (x) { return O(x.org); } }; R.colls.comm = { f: function (c) { return O(c.ben); } }; R.colls.payments = { f: function (x) { return O(x.ben); } };
+  R.colls.supplies = { f: function (x) { return O(x.org); } }; R.colls.avoirs = { f: function (x) { return O(x.org); } }; R.colls.orders = { f: function (x) { return O(x.org); } };
+  R.colls.cancelled = { f: function (c) { return c.sale && (L(c.sale.seller) || PV(c.sale.buyer)); } };
+  R.colls.visits = { f: function (x) { return PV(x.pdv) || K(x.by); } };
+  R.colls.defects = { f: function (d) { return L(d.loc); } }; R.colls.losses = { f: function (l) { return L(l.loc); } };
+  R.colls.alerts = { f: function (al) { return PV(al.target) || L(al.target); } }; R.colls.notifs = { f: function (n) { return n.to === a.ref; } };
+  v.targets = {}; oids.forEach(function (k) { if (st.targets[k]) v.targets[k] = st.targets[k]; });
+  R.colls.ledger = { f: function (e) { return L(e.loc); }, tail: 3000 };
+  R.colls.audit = NONE; R.colls.anomalies = NONE; v.vis = emptyVis(st); v.session = {};
+  R.sig.push(pf, oids, locs, pdvIds, cdis, Object.keys(refs));
+  return done();
+}
+
+/* Application d'une différence envoyée par le serveur (navigateur ; partagé avec les tests).
+   st : état du navigateur ; idx : { collection: [[clé, rang], …] } aligné sur st ; lim : { collection: nb max de lignes gardées (les plus récentes) }.
+   d.colls : lignes ajoutées / modifiées / supprimées, ou collection entière ; d.docs : valeurs entières (documents et petites collections). */
+function applyDelta(st, idx, lim, d) {
+  Object.keys(d.colls || {}).forEach(function (c) {
+    var x = d.colls[c], arr, ix;
+    if (x.all) { st[c] = x.all.map(function (r) { return r[2]; }); idx[c] = x.all.map(function (r) { return [r[0], r[1]]; }); }
+    else {
+      arr = st[c] || []; ix = idx[c] || [];
+      var pos = new Map(); ix.forEach(function (e, i) { pos.set(e[0], i); });
+      var drop = new Set(), ins = [];
+      x.del.forEach(function (k) { if (pos.has(k)) drop.add(pos.get(k)); });
+      x.up.forEach(function (r) { var i = pos.get(r[0]); if (i !== undefined && ix[i][1] === r[1]) arr[i] = r[2]; else { if (i !== undefined) drop.add(i); ins.push(r); } });
+      if (drop.size) { var na = [], ni = []; for (var i = 0; i < arr.length; i++) if (!drop.has(i)) { na.push(arr[i]); ni.push(ix[i]); } arr = na; ix = ni; }
+      ins.forEach(function (r) { var lo = 0, hi = ix.length; while (lo < hi) { var mid = (lo + hi) >> 1; if (ix[mid][1] < r[1]) lo = mid + 1; else hi = mid; } arr.splice(lo, 0, r[2]); ix.splice(lo, 0, [r[0], r[1]]); });
+      st[c] = arr; idx[c] = ix;
+    }
+    var t = lim && lim[c]; if (t && st[c].length > t) { st[c] = st[c].slice(st[c].length - t); idx[c] = idx[c].slice(idx[c].length - t); }
+  });
+  Object.keys(d.docs || {}).forEach(function (k) { st[k] = d.docs[k]; if (idx[k]) delete idx[k]; });
+  (d.gone || []).forEach(function (k) { delete st[k]; delete idx[k]; }); // clés retirées de la vue
+  return st;
 }
 
 /* ============ Contrôle d'intégrité (utilisé par les tests et l'écran Paramètres) ============ */
@@ -1558,7 +1611,7 @@ function integrityCheck() {
   return issues;
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = { runCommand: runCommand, seed: seed, blankState: blankState, migrate: migrate, viewFor: viewFor, bindState: bindState, integrityCheck: integrityCheck,
+if (typeof module !== 'undefined' && module.exports) module.exports = { runCommand: runCommand, setTxHook: setTxHook, viewParts: viewParts, viewRules: viewRules, ruleSrc: ruleSrc, applyDelta: applyDelta, seed: seed, blankState: blankState, migrate: migrate, viewFor: viewFor, bindState: bindState, integrityCheck: integrityCheck,
   getState: function () { return S; }, pdvMatch: pdvMatch, nameSim: nameSim, hamming16: hamming16, avail: avail, availRaw: availRaw, dueOf: dueOf, overdueOf: overdueOf, qOf: qOf, stockOf: stockOf, computeAlerts: computeAlerts, commSum: commSum, P: P, PK: PK, ENGINE_VERSION: ENGINE_VERSION,
   T: { ADJ: T_ADJ, RET: T_RET, ENTRY: T_ENTRY, DEFOUT: T_DEFOUT }, actorLoc: actorLoc, notifKeysOf: notifKeysOf,
   // V7.0 détaillée

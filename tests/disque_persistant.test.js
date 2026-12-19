@@ -1,4 +1,4 @@
-/* Disque persistant (04/12/2026) : sur Render, refus de démarrer si DATA_DIR n'est pas un dossier déjà monté ; la recette gratuite
+/* Disque persistant (04/12/2026, sauvegardes depuis le passage à PostgreSQL) : sur Render, refus de démarrer si DATA_DIR n'est pas un dossier déjà monté ; la recette gratuite
    (STORAGE_MODE=temporaire) n'est pas concernée ; /api/health expose la date de création de la base, inchangée après redémarrage. */
 'use strict';
 const test = require('node:test');
@@ -7,7 +7,9 @@ const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const ROOT = path.resolve(__dirname, '..');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const baseEnv = extra => { const e = Object.assign({}, process.env, { NODE_NO_WARNINGS: '1', REPORTS_DISABLED: '1', HOST: '127.0.0.1', ADMIN_PASSWORD: 'Admin-Disque-2026' }, extra); for (const k of Object.keys(extra)) if (extra[k] === undefined) delete e[k]; return e; };
+const PG = require('./_pg.js'); const SCHEMAS = []; const sch = () => { const s = PG.newSchema('disque'); SCHEMAS.push(s); return s; };
+test.after(() => { SCHEMAS.forEach(PG.dropSchema); });
+const baseEnv = extra => { const e = Object.assign({}, process.env, { NODE_NO_WARNINGS: '1', REPORTS_DISABLED: '1', HOST: '127.0.0.1', ADMIN_PASSWORD: 'Admin-Disque-2026' }, PG.pgEnv(sch()), extra); for (const k of Object.keys(extra)) if (extra[k] === undefined) delete e[k]; return e; };
 async function start(env) { const p = spawn(process.execPath, [path.join(ROOT, 'server/server.js'), '--auto-init'], { env, stdio: ['ignore', 'pipe', 'pipe'] }); let out = ''; p.stdout.on('data', d => out += d); p.stderr.on('data', d => out += d);
   for (let i = 0; i < 80; i++) { if (p.exitCode !== null) return { p, out, dead: true }; try { const r = await fetch('http://127.0.0.1:' + env.PORT + '/api/health'); if (r.ok) return { p, out: () => out, health: await r.json() }; } catch (e) { } await sleep(150); }
   return { p, out, dead: true }; }

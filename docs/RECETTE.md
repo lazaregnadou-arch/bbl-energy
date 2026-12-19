@@ -27,8 +27,8 @@ Circuit : modification → envoi sur `recette` → essais → validation du DCM 
 ### B0. Limites de l’offre gratuite (à connaître avant de tester)
 | Limite | Conséquence pour la recette |
 |---|---|
-| **Pas de disque persistant** | La base est dans un dossier temporaire (`/tmp/bbl-recette`). **Toutes les saisies** (visites, photos, dotations, comptes créés à la main, rapports) **sont effacées** à chaque mise en veille, redémarrage ou déploiement. |
-| **Mise en veille** après environ 15 minutes sans visite | La première ouverture ensuite prend environ une minute. L’application repart alors **à zéro** avec des données fictives neuves et les comptes de test recréés automatiquement. |
+| **Base PostgreSQL gratuite** (depuis la v7.1) | Les saisies (visites, photos, dotations, comptes, rapports) sont dans la base `bbl-db-recette` : elles **survivent** aux mises en veille, redémarrages et déploiements. La base gratuite **expire 30 jours** après sa création : la recréer (B2, étape 0) pour une nouvelle campagne, ce qui remet les données fictives à zéro. Pas de disque : les fichiers de sauvegarde (`/tmp/bbl-recette`) sont effacés au redémarrage. |
+| **Mise en veille** après environ 15 minutes sans visite | La première ouverture ensuite prend environ une minute. Les données de recette sont conservées (base PostgreSQL). |
 | Rapports planifiés de 08h00 | Ne partent pas si le service dort à 08h00. Pour tester les rapports, utilisez le bouton « Recette : simuler la génération » (DCM → Rapports IA). |
 | Quota mensuel d’heures gratuites | Partagé entre les services gratuits du compte ; le service s’arrête si le quota est épuisé. |
 | Tests de persistance et de sauvegardes | **Impossibles** en phase 1 (tests D1 et D2 du cahier) : à faire en phase 2 (§ G). |
@@ -40,6 +40,8 @@ Conseil : faites chaque scénario de test **d’une traite** (sans pause de plus
 2. 🔐 Recommandé avant tout autre envoi : **désactiver l’Auto-Deploy de la production** (`DEPLOIEMENT_RENDER.md`, § 3, étape 1).
 
 ### B2. Méthode recommandée : création manuelle (garantie sans moyen de paiement)
+**Étape 0 — base de données** : 🔐 **New → PostgreSQL** : Name `bbl-db-recette`, Database `bbl_recette`, Region **Frankfurt** (la même que le service), Instance Type **Free**. Une fois créée, copier son **Internal Database URL** (page de la base, *Connections*).
+
 🔐 <https://dashboard.render.com> → **New → Web Service** → votre dépôt privé `bbl-energy`, puis saisir exactement :
 
 | Champ | Valeur |
@@ -48,7 +50,7 @@ Conseil : faites chaque scénario de test **d’une traite** (sans pause de plus
 | Region | Frankfurt |
 | Branch | `recette` |
 | Runtime | Node |
-| Build Command | `node build.js` |
+| Build Command | `npm ci --omit=dev && node build.js` |
 | Start Command | `node server/server.js --auto-init` |
 | Instance Type | **Free** |
 | Health Check Path | `/api/health` (section *Advanced*) |
@@ -61,6 +63,7 @@ Variables d’environnement (*Environment Variables*) :
 |---|---|
 | `NODE_VERSION` | `24` |
 | `NODE_NO_WARNINGS` | `1` |
+| `DATABASE_URL` | l’**Internal Database URL** de `bbl-db-recette` (étape 0) — jamais celle de la production |
 | `APP_ENV` | `recette` |
 | `AUTO_INIT_DEMO` | `1` |
 | `DATA_DIR` | `/tmp/bbl-recette` |
@@ -75,13 +78,14 @@ Variables d’environnement (*Environment Variables*) :
 Enfin, cliquer **Deploy Web Service**. Si Render demande une carte bancaire, vérifiez que *Instance Type* est bien **Free** et qu’aucun disque n’est ajouté.
 
 ### B3. Variante : Blueprint
-**New → Blueprint** → dépôt `bbl-energy`, branche **`recette`**, *Blueprint Path* : `render-recette.yaml` (offre `free`, aucun disque) → saisir `ADMIN_PASSWORD` et `RECETTE_TEST_PASSWORD` → vérifier qu’aucun coût n’est affiché et qu’aucune modification du service `bbl-energy` n’est proposée → *Apply*.
+**New → Blueprint** → dépôt `bbl-energy`, branche **`recette`**, *Blueprint Path* : `render-recette.yaml` (service et base PostgreSQL `free`, aucun disque) → saisir `ADMIN_PASSWORD` et `RECETTE_TEST_PASSWORD` → vérifier qu’aucun coût n’est affiché et qu’aucune modification du service `bbl-energy` n’est proposée → *Apply*.
 Si Render réclame un moyen de paiement pour un Blueprint, utilisez la méthode B2.
 
 ### B4. Contrôle d’indépendance (à cocher)
 - ☐ Le service s’appelle `bbl-energy-recette` ; son adresse est différente de `bbl-energy.onrender.com`.
 - ☐ Il suit la branche **`recette`**, pas `main`.
 - ☐ Offre **Free**, aucun disque ; `DATA_DIR` vaut `/tmp/bbl-recette`.
+- ☐ `DATABASE_URL` désigne la base `bbl-db-recette` (Free), jamais la base de production.
 - ☐ `APP_ENV=recette` et `STORAGE_MODE=temporaire` sont présents ; aucun groupe de variables n’est partagé avec la production.
 - ☐ Ses mots de passe sont différents de ceux de la production.
 - ☐ Le service `bbl-energy` (production) n’a pas été modifié.
@@ -94,7 +98,8 @@ Si Render réclame un moyen de paiement pour un Blueprint, utilisez la méthode 
 > Garde-fous vérifiés par les tests automatisés :
 > - les données fictives et le stockage temporaire ne sont acceptés que si `APP_ENV=recette` ; en production, le démarrage est refusé ;
 > - sans `ADMIN_PASSWORD`, le premier démarrage est refusé ;
-> - en production sur Render, l’application refuse de démarrer sans disque (`DATA_DIR`).
+> - en production sur Render, l’application refuse de démarrer sans disque pour les sauvegardes (`DATA_DIR`) ;
+> - sur Render, sans `DATABASE_URL`, le démarrage est refusé (aucune base n’est créée ailleurs).
 
 ## C. Comptes des testeurs (recréés automatiquement à chaque démarrage)
 

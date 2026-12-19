@@ -1,16 +1,25 @@
 # Environnement de RECETTE BBL Energy — OFFRE GRATUITE Render (première phase de tests, sans frais)
-# Service SÉPARÉ de la production : autre nom, autre adresse, sa propre base SQLite locale. Il ne peut pas lire ni écrire
-# la base de production (chaque service Render a son propre système de fichiers ; aucune base réseau partagée).
-# Données EXCLUSIVEMENT fictives, recréées automatiquement à chaque démarrage.
+# Service SÉPARÉ de la production : autre nom, autre adresse, sa propre base PostgreSQL gratuite (bbl-db-recette).
+# Il ne peut pas lire ni écrire la base de production (autre base, autres identifiants, accès réseau privé uniquement).
+# Données EXCLUSIVEMENT fictives, créées automatiquement au premier démarrage sur une base vide.
 #
 # Limites de l'offre gratuite (voir docs/RECETTE.md, § B) :
-#  - pas de disque persistant : TOUT est effacé à chaque mise en veille (après environ 15 minutes sans visite), redémarrage ou déploiement ;
-#  - mise en veille : la première ouverture après une pause prend environ une minute ; les rapports de 08h00 ne partent pas si le service dort ;
+#  - la base PostgreSQL gratuite expire 30 jours après sa création (Render prévient puis la supprime) : la recréer pour une nouvelle campagne ;
+#    les données de recette survivent en revanche aux mises en veille, redémarrages et déploiements du service pendant ces 30 jours ;
+#  - mise en veille du service : la première ouverture après une pause prend environ une minute ; les rapports de 08h00 ne partent pas si le service dort ;
 #  - quota mensuel d'heures gratuites partagé par les services gratuits du compte.
 # Bandeau « RECETTE · TEMPORAIRE » affiché sur l'écran de connexion et en haut de l'application.
 #
-# Phase payante ultérieure (tests de persistance et de sauvegardes) : remplacer « plan: free » par « plan: starter »,
-# ajouter le bloc « disk » (name: bbl-data-recette, mountPath: /var/data, sizeGB: 1) et la variable DATA_DIR=/var/data.
+# Phase payante ultérieure (tests de sauvegardes) : « plan: starter » pour le service et « plan: basic-256mb » pour la base,
+# avec le bloc « disk » (name: bbl-data-recette, mountPath: /var/data, sizeGB: 1) et DATA_DIR=/var/data.
+databases:
+  - name: bbl-db-recette
+    plan: free               # base PostgreSQL gratuite (1 Go, expire après 30 jours)
+    region: frankfurt
+    databaseName: bbl_recette
+    user: bbl_recette
+    ipAllowList: []          # aucune connexion depuis Internet : seul le service de recette y accède
+
 services:
   - type: web
     name: bbl-energy-recette
@@ -19,7 +28,7 @@ services:
     region: frankfurt
     branch: recette          # branche dédiée à la recette : un envoi sur cette branche ne déploie jamais la production (main)
     autoDeployTrigger: commit  # chaque envoi sur la branche « recette » redéploie la recette (et elle seule)
-    buildCommand: node build.js
+    buildCommand: npm ci --omit=dev && node build.js
     startCommand: node server/server.js --auto-init
     healthCheckPath: /api/health
     envVars:
@@ -27,12 +36,16 @@ services:
         value: "24"
       - key: NODE_NO_WARNINGS
         value: "1"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: bbl-db-recette
+          property: connectionString
       - key: APP_ENV
         value: recette       # obligatoire : active le bandeau RECETTE et autorise les données fictives
       - key: AUTO_INIT_DEMO
-        value: "1"           # à chaque démarrage sur une base vide : données FICTIVES de démonstration (ignoré hors recette)
+        value: "1"           # premier démarrage sur une base vide : données FICTIVES de démonstration (ignoré hors recette)
       - key: DATA_DIR
-        value: /tmp/bbl-recette  # dossier TEMPORAIRE (effacé à chaque redémarrage) : jamais un disque, jamais la production
+        value: /tmp/bbl-recette  # sauvegardes fichiers dans un dossier TEMPORAIRE (effacé à chaque redémarrage) : jamais la production
       - key: STORAGE_MODE
         value: temporaire    # affiche « RECETTE · TEMPORAIRE » ; refusé si APP_ENV n'est pas « recette »
       - key: TRUST_PROXY
@@ -44,6 +57,6 @@ services:
       - key: ADMIN_PASSWORD
         sync: false          # mot de passe du compte DCM de recette (10 caractères minimum), différent de celui de production
       - key: RECETTE_TEST_PASSWORD
-        sync: false          # mot de passe commun des comptes de test recréés à chaque démarrage (10 caractères minimum)
+        sync: false          # mot de passe commun des comptes de test créés au premier démarrage (10 caractères minimum)
       - key: REPORT_TEST_CLOCK
         value: "1"           # permet au DCM de recette de simuler la génération des rapports à 08h00 (refusé hors DCM)

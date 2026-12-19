@@ -9,7 +9,7 @@
 var $ = function (s) { return document.querySelector(s); };
 var MODE = 'local';
 var ME = null;                       // utilisateur connecté (mode serveur)
-var SV = { v: 0, online: true, busy: false, outbox: [], failed: [], lastSync: 0 };
+var SV = { v: 0, online: true, busy: false, outbox: [], failed: [], lastSync: 0, idx: null, scope: '', lim: {} }; // idx/scope/lim : synchronisation par différences
 var KEY = 'bbl_energy_v7', OLD_KEY = 'bbl_energy_demo_v6';
 var STORAGE_OK = true;
 var DEMO = function () { return MODE === 'local' || (S && S.demo); };
@@ -53,7 +53,7 @@ async function run(cmd, payload, opts) {
   }
   setBusy(true);
   try {
-    var res = await api('cmd', { cmd: cmd, payload: payload });
+    var res = await api('cmd', cmdBody(cmd, payload));
     applyServer(res); if (res.result && res.result.msg && !res.result.quiet && !opts.silent) toast(res.result.msg); if (opts.close !== false) closeSheet(); return res.result || {};
   } catch (e) {
     if (e.offline && OFFLINE_OK[cmd]) { queueOffline(cmd, payload); if (opts.close !== false) closeSheet(); if (!opts.silent) toast('Hors connexion : opération gardée sur ce téléphone, envoi automatique au retour du réseau (heures réelles conservées).'); return { queued: true }; }
@@ -74,16 +74,26 @@ async function api(path, body, method) {
   if (!r.ok) throw new Error((j && j.error) || ('Erreur serveur (' + r.status + ')'));
   return j;
 }
+/* synchronisation par différences : le navigateur indique sa version ; le serveur renvoie seulement ce qui a changé
+   (ou la vue complète si nécessaire). Sans idx (ancienne copie), on demande la vue complète. */
+function cmdBody(cmd, payload) { return { cmd: cmd, payload: payload, since: SV.idx ? SV.v : 0, d: SV.idx ? 1 : 0, scope: SV.scope }; }
 function applyServer(res) {
-  if (!res || !res.state) return;
-  bindState(res.state); SV.v = res.v; SV.lastSync = Date.now();
-  if (ME && ME.role !== 'manager') { try { localStorage.setItem('bbl_cache_' + ME.login, JSON.stringify({ v: res.v, state: res.state, ts: Date.now() })); localStorage.setItem('bbl_last_me', JSON.stringify(ME)); } catch (e) { } }
+  if (!res) return;
+  if (res.delta) {
+    if (!SV.idx || res.from !== SV.v || !S) { SV.idx = null; setTimeout(function () { pull(true); }, 0); return; } // ne devrait pas arriver : resynchronisation complète
+    try { applyDelta(S, SV.idx, SV.lim, res.delta); bindState(S); SV.v = res.v; }
+    catch (e) { console.error(e); SV.idx = null; setTimeout(function () { pull(true); }, 0); return; }
+  } else if (res.state) {
+    bindState(res.state); SV.v = res.v; SV.idx = res.idx || null; SV.scope = res.scope || ''; SV.lim = res.lim || {};
+  } else return;
+  SV.lastSync = Date.now();
+  if (ME && ME.role !== 'manager') { try { localStorage.setItem('bbl_cache_' + ME.login, JSON.stringify({ v: SV.v, state: S, idx: SV.idx, scope: SV.scope, lim: SV.lim, ts: Date.now() })); localStorage.setItem('bbl_last_me', JSON.stringify(ME)); } catch (e) { } }
   S.role = ME.role; S.session = { com: ME.role === 'commercial' ? ME.ref : null, org: ME.role === 'distributeur' ? ME.ref : null, partner: ME.role === 'partenaire' ? ME.ref : null, pdv: ME.role === 'pdv' ? ME.ref : null, cdi: ME.role === 'cdi' ? ME.ref : null };
 }
 async function pull(force) {
   if (MODE !== 'server' || !ME || SV.busy) return;
   if (!force && UI.sheet) return; // fenêtre de saisie ouverte : on synchronisera à sa fermeture
-  try { var res = await api('state?since=' + (force ? 0 : SV.v)); var before = unreadAll(); if (res) { applyServer(res); renderKeep(); var after = unreadAll(); if (after > before) systemNotify(after - before); } await flushOutbox(); }
+  try { var res = await api('state?since=' + (force ? 0 : SV.v) + (SV.idx && !force ? '&d=1&scope=' + encodeURIComponent(SV.scope || '') : '')); var before = unreadAll(); if (res) { applyServer(res); renderKeep(); var after = unreadAll(); if (after > before) systemNotify(after - before); } await flushOutbox(); }
   catch (e) { /* hors ligne : on réessaiera */ }
 }
 /* rafraîchit l'écran sans perdre ce que l'utilisateur est en train de saisir */
@@ -105,7 +115,7 @@ function queueOffline(cmd, payload) { payload.offline = true; payload.ts = paylo
 async function flushOutbox() {
   if (!SV.outbox.length || SV.flushing) return; SV.flushing = true;
   try { while (SV.outbox.length) { var q = SV.outbox[0];
-      try { var res = await api('cmd', { cmd: q.cmd, payload: q.payload }); applyServer(res); SV.outbox.shift(); saveOutbox(); toast('Synchronisé : ' + ((res.result && res.result.msg) || q.cmd)); }
+      try { var res = await api('cmd', cmdBody(q.cmd, q.payload)); applyServer(res); SV.outbox.shift(); saveOutbox(); toast('Synchronisé : ' + ((res.result && res.result.msg) || q.cmd)); }
       catch (e) { if (e.offline || e.auth) break; SV.failed.push({ q: q, err: e.message, ts: Date.now() }); SV.outbox.shift(); saveOutbox(); toast('Opération hors connexion refusée par le serveur : ' + e.message); } }
   } finally { SV.flushing = false; renderTop(); render(); }
 }
@@ -1179,7 +1189,7 @@ document.addEventListener('input', function (e) { var k = e.target.dataset && e.
   if (MODE === 'server' && 'serviceWorker' in navigator && window.isSecureContext) { try { navigator.serviceWorker.register('sw.js'); } catch (e) { } }
   if (offlineBoot) { // ouverture sans réseau : dernière copie des données de CET utilisateur, opérations terrain mises en file d'attente
     document.body.classList.add('srv'); ME = offlineBoot; SV.online = false; loadOutbox(); var c = JSON.parse(localStorage.getItem('bbl_cache_' + ME.login));
-    bindState(c.state); SV.v = c.v; S.role = ME.role; S.session = { com: ME.role === 'commercial' ? ME.ref : null, org: ME.role === 'distributeur' ? ME.ref : null, partner: ME.role === 'partenaire' ? ME.ref : null, pdv: ME.role === 'pdv' ? ME.ref : null, cdi: ME.role === 'cdi' ? ME.ref : null };
+    bindState(c.state); SV.v = c.v; SV.idx = c.idx || null; SV.scope = c.scope || ''; SV.lim = c.lim || {}; S.role = ME.role; S.session = { com: ME.role === 'commercial' ? ME.ref : null, org: ME.role === 'distributeur' ? ME.ref : null, partner: ME.role === 'partenaire' ? ME.ref : null, pdv: ME.role === 'pdv' ? ME.ref : null, cdi: ME.role === 'cdi' ? ME.ref : null };
     render(); toast('Hors connexion : données du ' + dt(c.ts) + '. Les visites seront envoyées au retour du réseau.');
     var retry = setInterval(async function () { try { var me = await api('me'); if (me && me.user) { clearInterval(retry); ME = me.user; await afterLogin(); } else if (me) { clearInterval(retry); ME = null; renderLogin(); } } catch (e) { } }, 15000);
     return;
