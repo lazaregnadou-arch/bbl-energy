@@ -2,7 +2,7 @@
    Ce fichier contient TOUTES les règles de gestion (stocks, ventes, encaissements, commissions,
    défectueux, contrats, réseaux, droits). Il est exécuté :
      - dans le navigateur en mode local (une seule machine, localStorage) ;
-     - sur le serveur Node en mode serveur (source de vérité, base SQLite).
+     - sur le serveur Node en mode serveur (source de vérité, base PostgreSQL).
    Chaque opération passe par runCommand(cmd, payload, actor) : contrôle des droits, contrôle
    des données, application atomique (le serveur travaille sur une copie et ne valide qu'en cas de succès).
 */
@@ -63,6 +63,8 @@ var packs = function (units, sku) { var u = P(sku).upp; var k = Math.floor(units
 var S = null;             // état métier
 var ACTOR = null;         // acteur de l'opération en cours {role, ref, name}
 var SEEDING = false;      // génération de données de démonstration (pas de notification / journal)
+var TXHOOK = null;        // serveur : { savepoint(), rollbackTo(sp) } du suivi des modifications (server/tracker.js)
+function setTxHook(h) { TXHOOK = h || null; }
 function bindState(st) { S = st; PRODUCTS = (S && S.products && S.products.length) ? S.products : clone(DEFAULT_PRODUCTS); return S; }
 
 /* ---------- Libellés et motifs ---------- */
@@ -638,8 +640,12 @@ var CMD = {
   mvApprove: function (p, a) { needRole(a, ['manager']); var m = mv(p.id); approveMove(m); return { msg: m.id + ' approuvé' + (m.status === 'approuvé' ? ' : stock réservé, l’expéditeur peut préparer l’envoi' : m.status === 'en transit' ? ' : à réceptionner au dépôt' : ' et appliqué') }; },
   mvRefuse: function (p, a) { needRole(a, ['manager']); var m = mv(p.id); refuseMove(m, str(p.reason, 300)); return { msg: 'Mouvement refusé — le demandeur est notifié' }; },
   mvBatch: function (p, a) { needRole(a, ['manager']); var ok = 0, ko = [];
-    (p.ids || []).forEach(function (id) { var m = S.moves.find(function (x) { return x.id === id; }); if (!m) return; var snap = JSON.stringify(S);
-      try { approveMove(m, 'Approuvé (validation groupée)'); ok++; } catch (e) { if (!e.biz) throw e; var keep = JSON.parse(snap); Object.keys(keep).forEach(function (k) { S[k] = keep[k]; }); bindState(S); ko.push(id + ' : ' + e.message); } });
+    (p.ids || []).forEach(function (id) { var m = S.moves.find(function (x) { return x.id === id; }); if (!m) return;
+      // serveur : point de sauvegarde du suivi des modifications (sans copie de l'état) ; navigateur : copie JSON
+      var sp = TXHOOK ? TXHOOK.savepoint() : null, snap = TXHOOK ? null : JSON.stringify(S);
+      try { approveMove(m, 'Approuvé (validation groupée)'); ok++; } catch (e) { if (!e.biz) throw e;
+        if (TXHOOK) TXHOOK.rollbackTo(sp); else { var keep = JSON.parse(snap); Object.keys(keep).forEach(function (k) { S[k] = keep[k]; }); bindState(S); }
+        ko.push(id + ' : ' + e.message); } });
     return { msg: ok + ' mouvement(s) approuvé(s)' + (ko.length ? ' · ' + ko.length + ' bloqué(s) : ' + ko.join(' | ') : ''), ko: ko }; },
   mvShip: function (p, a) { var m = mv(p.id); must(ownsLoc(a, m.from) || (isMgr(a) && m.from === 'dir'), 'Seul le détenteur du stock expéditeur peut expédier.'); shipMove(m); return { msg: m.id + ' expédié : stock débité, marchandise en transit' }; },
   mvReceive: function (p, a) { var m = mv(p.id);
@@ -877,6 +883,82 @@ function viewFor(st, a) {
   } finally { S = prev; if (prev) bindState(prev); }
 }
 
+/* ============ Règles de visibilité par collection (serveur : envoi des seules différences) ============
+   Mêmes règles que viewFor, mais ligne par ligne : le serveur peut ainsi filtrer une ligne modifiée sans recalculer
+   toute la vue. « sig » résume le périmètre de l'utilisateur : s'il change (rattachement, nouveau PDV…), le serveur
+   renvoie la vue complète. Les tests vérifient que les vues construites avec ces règles sont identiques à viewFor. */
+function viewRules(st, a) {
+  if (a.role === 'manager') return null;
+  var prev = S; bindState(st);
+  try {
+    var inSet = function (arr) { var o = {}; arr.forEach(function (x) { o[x] = 1; }); return function (k) { return !!o[k]; }; };
+    var locs = [], orgIds = [], pdvIds = [], userIds = ['mgr1'];
+    if (a.role === 'commercial') { var mine = st.orgs.filter(function (o) { return o.com === a.ref; }).map(function (o) { return o.id; }); orgIds = mine; locs = ['com:' + a.ref].concat(mine.map(function (x) { return 'org:' + x; }));
+      pdvIds = st.pdvs.filter(function (p) { return p.com === a.ref || mine.indexOf(p.org) >= 0; }).map(function (p) { return p.id; }); userIds.push(a.ref); }
+    else if (a.role === 'distributeur' || a.role === 'partenaire' || a.role === 'cdi') {
+      var oid = a.role === 'cdi' ? (user(a.ref) || {}).org : a.ref; var me = org(oid) || {}; var kids = st.orgs.filter(function (o) { return o.partner === oid; }).map(function (o) { return o.id; });
+      orgIds = [oid].concat(a.role === 'cdi' ? [] : kids).concat(me.partner ? [me.partner] : []); locs = ['org:' + oid].concat(a.role === 'cdi' ? [] : kids.map(function (x) { return 'org:' + x; }));
+      pdvIds = st.pdvs.filter(function (p) { return p.org === oid || (a.role !== 'cdi' && kids.indexOf(p.org) >= 0); }).map(function (p) { return p.id; });
+      st.users.forEach(function (u) { if (u.org === oid || u.id === me.com) userIds.push(u.id); }); }
+    else if (a.role === 'pdv') { var x = pdv(a.ref) || {}; orgIds = [x.org]; locs = ['org:' + x.org]; pdvIds = [a.ref]; userIds.push(x.com); }
+    var L = inSet(locs), O = inSet(orgIds), PV = inSet(pdvIds), U = inSet(userIds);
+    var myLoc = actorLoc(a), myPartner = (org(a.ref) || {}).partner, nk = notifKeysOf(a), NK = inSet(nk);
+    var sig = JSON.stringify([a.role, a.ref, locs, orgIds, pdvIds, userIds, myLoc, myPartner || null, nk]);
+    var R = {};
+    R.orgs = { f: function (o) { return o.id === 'dir' || O(o.id); } };
+    R.users = { f: function (u) { return U(u.id); } };
+    R.pdvs = { f: function (p) { return PV(p.id); } };
+    R.contracts = { f: function (c) { return O(c.org) && a.role !== 'pdv' && c.org !== myPartner; } };
+    R.moves = { f: function (m) { return L(m.from) || L(m.to) || PV(m.to); }, m: function (m) {
+      if (a.role === 'pdv' && m.to !== a.ref) return { id: m.id, ts: m.ts, type: m.type, from: m.from, to: '—', status: m.status, lines: m.lines, noStock: m.noStock, hist: [], by: '—' };
+      if (a.role === 'cdi') return { id: m.id, ts: m.ts, type: m.type, from: m.from, to: m.to, status: m.status, lines: m.lines, noStock: m.noStock, hist: [], by: m.by, sale: m.sale };
+      return m; } };
+    if (a.role === 'pdv') R.sales = { f: function (s) { return s.buyer === a.ref; }, m: function (s) { return { id: s.id, ts: s.ts, seller: s.seller, buyer: s.buyer, lines: s.lines.map(function (l) { return { sku: l.sku, units: l.units, price: l.price, total: l.total }; }), amount: s.amount, packs: s.packs, deliv: s.deliv, status: '', reversed: 0, kind: s.kind }; } };
+    else if (a.role === 'cdi') R.sales = { f: function (s) { return s.seller === myLoc && s.agent === a.ref; } };
+    else R.sales = { f: function (s) { return L(s.seller) || PV(s.buyer) || (a.role === 'commercial' && s.by === a.ref); } };
+    if (a.role === 'distributeur' || a.role === 'partenaire') {
+      R.comm = { f: function (c) { return c.ben === a.ref; } }; R.versements = { f: function (v) { return v.org === a.ref; } }; R.payments = { f: function (p) { return p.ben === a.ref; } };
+      R.supplies = { f: function (x) { return O(x.org); } }; R.avoirs = { f: function (x) { return x.org === a.ref; } }; R.orders = { f: function (x) { return x.org === a.ref; } };
+    } else if (a.role === 'pdv') R.orders = { f: function (x) { return x.pdv === a.ref; } };
+    else if (a.role === 'commercial') R.orders = { f: function (x) { return O(x.org); } };
+    if (a.role === 'commercial') R.visits = { f: function (x) { return x.by === a.ref; } };
+    R.defects = { f: function (d) { return L(d.loc); } }; R.losses = { f: function (l) { return L(l.loc); } };
+    R.alerts = { f: function (al) { return PV(al.target) || L(al.target); } };
+    R.notifs = { f: function (n) { return NK(n.to); } };
+    R.ledger = { f: function (e) { return L(e.loc); }, tail: 3000 };
+    // documents : valeur filtrée recalculée à chaque changement (petits objets)
+    var D = {};
+    D.stock = function (s) { var o = {}; locs.forEach(function (l) { if (s.stock[l]) o[l] = s.stock[l]; }); return o; };
+    ['res', 'quar', 'defst', 'lit'].forEach(function (k) { D[k] = function (s) { var o = {}; locs.forEach(function (l) { if (s[k] && s[k][l]) o[l] = s[k][l]; }); return o; }; });
+    D.targets = function (s) { var o = {}; Object.keys(s.targets).forEach(function (k) { if (k === a.ref || O(k) || U(k)) o[k] = s.targets[k]; }); return o; };
+    ['params', 'products', 'created', 'v'].forEach(function (k) { D[k] = function (s) { return s[k]; }; });
+    D.demo = function (s) { return !!s.demo; };
+    return { sig: sig, colls: R, docs: D, blank: blankState(st.demo), role: a.role };
+  } finally { S = prev; if (prev) bindState(prev); }
+}
+
+/* Application d'une différence envoyée par le serveur (navigateur ; partagé avec les tests).
+   st : état du navigateur ; idx : { collection: [[clé, rang], …] } aligné sur st ; lim : { collection: nb max de lignes gardées (les plus récentes) }. */
+function applyDelta(st, idx, lim, d) {
+  Object.keys(d.colls || {}).forEach(function (c) {
+    var x = d.colls[c], arr, ix;
+    if (x.all) { st[c] = x.all.map(function (r) { return r[2]; }); idx[c] = x.all.map(function (r) { return [r[0], r[1]]; }); }
+    else {
+      arr = st[c] || []; ix = idx[c] || [];
+      var pos = new Map(); ix.forEach(function (e, i) { pos.set(e[0], i); });
+      var drop = new Set(), ins = [];
+      x.del.forEach(function (k) { if (pos.has(k)) drop.add(pos.get(k)); });
+      x.up.forEach(function (r) { var i = pos.get(r[0]); if (i !== undefined && ix[i][1] === r[1]) arr[i] = r[2]; else { if (i !== undefined) drop.add(i); ins.push(r); } });
+      if (drop.size) { var na = [], ni = []; for (var i = 0; i < arr.length; i++) if (!drop.has(i)) { na.push(arr[i]); ni.push(ix[i]); } arr = na; ix = ni; }
+      ins.forEach(function (r) { var lo = 0, hi = ix.length; while (lo < hi) { var mid = (lo + hi) >> 1; if (ix[mid][1] < r[1]) lo = mid + 1; else hi = mid; } arr.splice(lo, 0, r[2]); ix.splice(lo, 0, [r[0], r[1]]); });
+      st[c] = arr; idx[c] = ix;
+    }
+    var t = lim && lim[c]; if (t && st[c].length > t) { st[c] = st[c].slice(st[c].length - t); idx[c] = idx[c].slice(idx[c].length - t); }
+  });
+  Object.keys(d.docs || {}).forEach(function (k) { st[k] = d.docs[k]; });
+  return st;
+}
+
 /* ============ Contrôle d'intégrité (utilisé par les tests et l'écran Paramètres) ============ */
 function integrityCheck() {
   var issues = [];
@@ -892,6 +974,6 @@ function integrityCheck() {
   return issues;
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = { runCommand: runCommand, seed: seed, blankState: blankState, migrate: migrate, viewFor: viewFor, bindState: bindState, integrityCheck: integrityCheck,
+if (typeof module !== 'undefined' && module.exports) module.exports = { runCommand: runCommand, setTxHook: setTxHook, viewRules: viewRules, applyDelta: applyDelta, seed: seed, blankState: blankState, migrate: migrate, viewFor: viewFor, bindState: bindState, integrityCheck: integrityCheck,
   getState: function () { return S; }, avail: avail, availRaw: availRaw, dueOf: dueOf, overdueOf: overdueOf, qOf: qOf, stockOf: stockOf, computeAlerts: computeAlerts, commSum: commSum, P: P, PK: PK, ENGINE_VERSION: ENGINE_VERSION,
   T: { ADJ: T_ADJ, RET: T_RET, ENTRY: T_ENTRY, DEFOUT: T_DEFOUT }, actorLoc: actorLoc, notifKeysOf: notifKeysOf };

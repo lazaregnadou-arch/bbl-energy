@@ -1,12 +1,21 @@
-# Déploiement Render (« Blueprint ») : un service web permanent + un disque pour la base de données.
-# Coût indicatif : offre Starter 7 USD/mois + disque 1 Go 0,25 USD/mois. L'offre gratuite ne convient PAS (pas de disque : données perdues).
+# Déploiement Render (« Blueprint ») : un service web permanent + une base PostgreSQL gérée + un petit disque pour les sauvegardes fichiers.
+# Coût indicatif (à vérifier sur render.com/pricing) : service Starter ~7 USD/mois + PostgreSQL Basic ~6 USD/mois + disque 1 Go ~0,25 USD/mois.
+# Les offres gratuites ne conviennent PAS (base PostgreSQL gratuite supprimée après 30 jours).
+databases:
+  - name: bbl-db
+    plan: basic-256mb
+    region: frankfurt
+    databaseName: bbl
+    user: bbl
+    ipAllowList: []   # aucune connexion depuis Internet : seul le service ci-dessous (réseau privé Render) y accède
+
 services:
   - type: web
     name: bbl-energy
     runtime: node
     plan: starter
     region: frankfurt
-    buildCommand: node build.js
+    buildCommand: npm ci --omit=dev && node build.js
     startCommand: node server/server.js --auto-init
     healthCheckPath: /api/health
     disk:
@@ -18,6 +27,10 @@ services:
         value: "24"
       - key: NODE_NO_WARNINGS
         value: "1"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: bbl-db
+          property: connectionString
       - key: DATA_DIR
         value: /var/data
       - key: TRUST_PROXY

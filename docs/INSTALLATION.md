@@ -5,7 +5,7 @@ Deux façons d'utiliser l'application, avec **le même fichier d'interface** :
 | | Mode local (démo) | Mode serveur (production) |
 |---|---|---|
 | Lancement | Ouvrir `dist/BBL_Energy.html` dans Chrome / Edge | `node server/server.js` puis ouvrir l'adresse du serveur |
-| Données | Navigateur de **cet appareil uniquement** | Base SQLite centralisée, partagée par tous |
+| Données | Navigateur de **cet appareil uniquement** | Base **PostgreSQL** centralisée, partagée par tous |
 | Connexion | Bouton de profil (démonstration, **aucune sécurité**) | Identifiant + mot de passe, droits contrôlés par le serveur |
 | Plusieurs appareils | Non | Oui (synchronisation toutes les 20 s et à chaque opération) |
 | Sauvegarde | Export / import manuel d'un fichier JSON | Automatique + manuelle + points de restauration |
@@ -14,20 +14,34 @@ Deux façons d'utiliser l'application, avec **le même fichier d'interface** :
 
 ## 1. Prérequis (mode serveur)
 
-- **Node.js 22.13 ou plus récent** (recommandé : Node.js 24 LTS) — <https://nodejs.org>. Aucune autre dépendance : pas de `npm install`.
+- **Node.js 22.13 ou plus récent** (recommandé : Node.js 24 LTS) — <https://nodejs.org>.
+- **PostgreSQL 15 ou plus récent** (testé avec la 18) — <https://www.postgresql.org/download/>, ou une base gérée par l'hébergeur (Render, etc.).
+- Une seule dépendance Node : le pilote `pg`, installé par `npm ci --omit=dev` (les fichiers `.bat` le font automatiquement au premier lancement).
 - Un ordinateur ou serveur allumé en permanence (Windows, Linux ou macOS).
 - **Pour une utilisation sur téléphone : une adresse HTTPS** (nom de domaine + certificat). Sans HTTPS, les navigateurs mobiles **bloquent le GPS et la caméra**. Voir § 4.
 
-Vérifier : `node --version` doit afficher `v22.13` ou plus.
+Vérifier : `node --version` doit afficher `v22.13` ou plus, `psql --version` 15 ou plus.
+
+### Créer la base PostgreSQL
+
+```sql
+-- en tant qu'administrateur PostgreSQL (psql -U postgres)
+CREATE USER bbl WITH PASSWORD 'un-mot-de-passe-solide';
+CREATE DATABASE bbl OWNER bbl;
+```
+
+Le serveur crée lui-même ses tables au premier lancement. La connexion se règle avec la variable
+`DATABASE_URL=postgres://bbl:MOTDEPASSE@localhost:5432/bbl` (sous Windows : copier `config_bdd.exemple.bat` en `config_bdd.bat` et le compléter).
 
 ## 2. Essai rapide sur un PC Windows
 
-1. Décompresser le dossier, par exemple dans `C:\BBL-Energy`.
-2. Double-cliquer **`INITIALISER_DEMO.bat`** (base de démonstration, données fictives) — ou **`INITIALISER_PRODUCTION.bat`** (base vide).
+1. Décompresser le dossier, par exemple dans `C:\BBL-Energy`. Installer PostgreSQL et créer la base (§ 1).
+2. Copier `config_bdd.exemple.bat` en **`config_bdd.bat`** et y mettre le mot de passe de la base.
+3. Double-cliquer **`INITIALISER_DEMO.bat`** (base de démonstration, données fictives) — ou **`INITIALISER_PRODUCTION.bat`** (base vide).
    Les identifiants provisoires s'affichent et sont écrits dans `data\IDENTIFIANTS_INITIAUX.txt`.
-3. Double-cliquer **`DEMARRER_SERVEUR.bat`**.
-4. Ouvrir <http://localhost:8080> dans Chrome ou Edge, se connecter avec `admin` et le mot de passe provisoire, puis choisir un nouveau mot de passe.
-5. **Supprimer `data\IDENTIFIANTS_INITIAUX.txt`** après avoir distribué les accès.
+4. Double-cliquer **`DEMARRER_SERVEUR.bat`**.
+5. Ouvrir <http://localhost:8080> dans Chrome ou Edge, se connecter avec `admin` et le mot de passe provisoire, puis choisir un nouveau mot de passe.
+6. **Supprimer `data\IDENTIFIANTS_INITIAUX.txt`** après avoir distribué les accès.
 
 Depuis un autre appareil du même réseau Wi-Fi : `http://<adresse-IP-du-PC>:8080` (autoriser le port 8080 dans le pare-feu Windows). GPS et caméra resteront bloqués sur téléphone tant que l'accès n'est pas en HTTPS.
 
@@ -39,24 +53,27 @@ node server/server.js --init --demo            # base de démonstration (+ compt
 node server/server.js --init --admin dg.bbl    # base de production vide, compte manager « dg.bbl »
 node server/server.js                          # démarrage
 node server/server.js --reset-password koffi   # nouveau mot de passe provisoire (compte oublié ou bloqué)
-npm test                                       # 24 tests automatisés (règles de gestion + serveur)
+node server/migrer_sqlite.js data/bbl.db       # transfert d'une base SQLite de la v7.0 vers PostgreSQL (§ 8)
+npm test                                       # tests automatisés (règles de gestion, suivi des modifications, serveur, transfert)
 ```
 
-Variables d'environnement : `PORT` (8080), `HOST` (0.0.0.0), `DATA_DIR` (./data), `SESSION_HOURS` (12),
+Variables d'environnement : `DATABASE_URL` (postgres://postgres@localhost:5432/bbl), `DB_SCHEMA` (optionnel), `PGSSL=1` (connexion TLS à une base distante),
+`PORT` (8080), `HOST` (0.0.0.0), `DATA_DIR` (./data : sauvegardes fichiers et identifiants initiaux), `SESSION_HOURS` (12),
 `BACKUP_HOURS` (6), `BACKUP_KEEP` (30), `TRUST_PROXY=1` (derrière un proxy HTTPS), `FORCE_SECURE_COOKIE=1`.
+Les tests utilisent `TEST_DATABASE_URL` (postgres://postgres@localhost:5432/bbl_test) et un schéma jetable supprimé à la fin.
 
 ## 4. Mise en production (accès par téléphone, HTTPS)
 
 Recommandé : un petit serveur Linux (VPS) avec un nom de domaine, par exemple `app.bbl-energy.ci`.
 
-1. Copier le projet dans `/opt/bbl-energy`, installer Node.js 24.
-2. `cd /opt/bbl-energy && node server/server.js --init --admin <identifiant>`
-3. Installer le service : `deploy/bbl-energy.service` (redémarrage automatique).
+1. Copier le projet dans `/opt/bbl-energy`, installer Node.js 24 et PostgreSQL, créer la base (§ 1), puis `npm ci --omit=dev`.
+2. Écrire `DATABASE_URL=…` dans `/etc/bbl-energy.env` (droits 600), puis `cd /opt/bbl-energy && DATABASE_URL=… node server/server.js --init --admin <identifiant>`
+3. Installer le service : `deploy/bbl-energy.service` (redémarrage automatique, lit `/etc/bbl-energy.env`).
 4. Installer **Caddy** (<https://caddyserver.com>) avec `deploy/Caddyfile` : le certificat HTTPS est obtenu et renouvelé automatiquement.
 5. Ouvrir `https://app.bbl-energy.ci` sur les téléphones → menu du navigateur → « Ajouter à l'écran d'accueil ».
-6. Programmer `deploy/sauvegarde_externe.sh` (copie quotidienne des sauvegardes hors du serveur).
+6. Programmer `deploy/sauvegarde_externe.sh` (dump PostgreSQL quotidien + sauvegardes fichiers, hors du serveur).
 
-Alternative conteneur : `deploy/Dockerfile`.
+Alternatives : `render.yaml` (Render : service web + base PostgreSQL gérée, créés ensemble) ou `deploy/Dockerfile` (conteneur).
 
 ## 5. Premiers pas en production
 
@@ -69,11 +86,36 @@ Alternative conteneur : `deploy/Dockerfile`.
 ## 6. Sauvegarde et restauration
 
 - **Automatique** : fichier compressé toutes les 6 h dans `data/backups/` (30 conservés) + au démarrage et à l'arrêt.
-- **Points de restauration** : toutes les 25 opérations, au démarrage, avant chaque restauration (60 conservés).
+- **Points de restauration** (dans PostgreSQL) : toutes les 200 opérations, au plus tard toutes les heures s'il y a eu de l'activité, au démarrage, avant chaque restauration (60 conservés).
 - **Manuelle** : Paramètres → Sauvegardes → « Télécharger une sauvegarde complète ».
 - **Restauration** : Paramètres → Sauvegardes (point de restauration ou fichier). L'état précédent est conservé.
-- La base complète est le fichier `data/bbl.db` : le copier serveur arrêté = sauvegarde intégrale (comptes compris).
+- **Sauvegarde intégrale** (comptes, journal et photos compris) : `pg_dump --format=custom -f bbl.dump "$DATABASE_URL"`, restauration par `pg_restore`.
+  Sur Render, la base gérée est aussi sauvegardée par l'hébergeur (selon l'offre).
 - Indispensable : conserver une copie **hors du serveur** (§ 4, étape 6).
+
+## 8. Passage d'une installation v7.0 (SQLite) à PostgreSQL
+
+1. Arrêter le serveur v7.0. Garder une copie de `data/bbl.db`.
+2. Installer PostgreSQL, créer la base (§ 1) et définir `DATABASE_URL`.
+3. `npm ci --omit=dev` puis `node server/migrer_sqlite.js data/bbl.db`
+   (état métier, comptes et mots de passe, journal, photos, points de restauration ; le fichier SQLite n'est jamais modifié).
+4. Démarrer le serveur : chaque utilisateur se reconnecte une fois (les sessions ne sont pas transférées).
+
+## 9. Organisation des données dans PostgreSQL
+
+- `bbl_rows` : une ligne par vente, mouvement, versement, commission, visite, ligne du grand livre… (colonne `coll` = type).
+  Une opération n'écrit que les lignes qu'elle modifie (quelques Ko), quelle que soit la taille de l'historique.
+- `bbl_docs` : stocks, paramètres, catalogue, objectifs ; `bbl_meta` : version des données.
+- Tables techniques : `users`, `sessions`, `commands` (journal de toutes les opérations), `snapshots`, `photos`, `login_fail`.
+- **Vues pour les rapports SQL** (lecture seule, utilisables depuis Excel, Metabase, Power BI…) :
+  `v_ventes`, `v_mouvements`, `v_versements`, `v_commissions`, `v_grand_livre`.
+  Exemple : `SELECT vendeur, SUM(montant) FROM v_ventes WHERE date > now() - interval '30 days' GROUP BY vendeur;`
+- **Synchronisation des navigateurs par différences** : après le premier chargement, chaque opération et chaque rafraîchissement
+  ne transportent que les lignes modifiées depuis la version du navigateur, filtrées selon ses droits (quelques Ko au lieu de la vue complète).
+  La vue complète est renvoyée automatiquement si le navigateur a plus de 2 000 versions de retard, après un redémarrage du serveur,
+  une restauration, ou si son périmètre change (rattachement, nouveau PDV, nouvel utilisateur…).
+- Ne **jamais modifier** ces tables à la main : le serveur garde une copie de travail en mémoire et ne relit la base qu'au démarrage.
+  Un seul serveur doit être connecté à une même base.
 
 ## 7. Mode local (démo sur un seul appareil)
 

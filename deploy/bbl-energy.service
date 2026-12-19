@@ -1,8 +1,11 @@
 # Service systemd (Linux) — copier dans /etc/systemd/system/ puis :
 #   sudo systemctl daemon-reload && sudo systemctl enable --now bbl-energy
+# Le mot de passe PostgreSQL est lu dans /etc/bbl-energy.env (droits 600, propriétaire root) :
+#   DATABASE_URL=postgres://bbl:MOTDEPASSE@localhost:5432/bbl
 [Unit]
 Description=BBL Energy - application commerciale
-After=network.target
+After=network.target postgresql.service
+Wants=postgresql.service
 
 [Service]
 Type=simple
@@ -13,6 +16,7 @@ Environment=PORT=8080
 Environment=HOST=127.0.0.1
 Environment=TRUST_PROXY=1
 Environment=DATA_DIR=/opt/bbl-energy/data
+EnvironmentFile=/etc/bbl-energy.env
 ExecStart=/usr/bin/node server/server.js
 Restart=always
 RestartSec=3

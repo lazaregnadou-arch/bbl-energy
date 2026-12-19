@@ -8,6 +8,7 @@ dist/
 # Secrets et configuration locale
 .env
 .env.*
+config_bdd.bat
 
 # Journaux
 *.log
