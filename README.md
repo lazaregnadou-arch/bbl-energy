@@ -13,6 +13,7 @@ backend/            API, droits, PostgreSQL, synchronisation par différences, r
 frontend/           interface (page unique, fonctionne hors connexion, installable sur téléphone)
   src/              ui.js, ui_v7.js, styles.css, index.template.html…
   public/           service worker, manifeste, icônes
+  vendor/leaflet/   bibliothèque de cartes Leaflet 1.9.4 (licence BSD-2), intégrée à la page — fond OpenStreetMap
   build.js          construit frontend/dist/ (BBL_Energy.html + fichiers publics)
   config.js         lit frontend/.env à la construction (réglages publics : titre, chemin de l'API, délais)
   .env.exemple      modèle → copier en frontend/.env (facultatif ; aucun secret : valeurs visibles dans la page)

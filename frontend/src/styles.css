@@ -230,6 +230,16 @@ body.menu-open{overflow:hidden}
 .mi .chip{margin-left:auto}
 .mfoot{border-top:1px solid var(--line);padding-top:10px;margin-top:12px;display:flex;flex-direction:column;gap:2px}
 .mfoot .mi{color:var(--muted);font-size:14px}
+.ov{z-index:88}.toast{z-index:95}
+@media (min-width:1024px){body.has-menu .ov{padding-left:var(--menu-w)}}
+/* carte OpenStreetMap */
+.osm-wrap{isolation:isolate;z-index:0;border-radius:var(--r);overflow:hidden;position:relative;border:1px solid var(--line);background:#E8E6E0}
+.osm{height:380px;width:100%;z-index:0}
+@media (min-width:1024px){.osm{height:520px}}
+.osm-mark span{display:grid;place-items:center;width:22px;height:22px;border-radius:5px;border:1.5px solid #fff;color:#fff;font:700 11px/1 'Poppins';box-shadow:0 1px 3px rgba(0,0,0,.3)}
+.leaflet-container{font-family:inherit}
+.leaflet-tooltip{font-size:12.5px;border-radius:8px;padding:5px 9px}
+body.menu-open .leaflet-control-container{visibility:hidden}
 /* pagination */
 .pg-off{display:none!important}
 .pager{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:14px 0 4px;font-size:13px;color:var(--muted)}

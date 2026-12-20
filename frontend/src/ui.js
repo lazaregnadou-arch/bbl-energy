@@ -191,24 +191,21 @@ function getGPS() {
   });
 }
 
-/* ---------- Carte nationale schématique ---------- */
+/* ---------- Carte nationale (OpenStreetMap) ---------- */
 function ciMap(opts) {
-  opts = opts || {}; var layer = opts.layer || 'statut'; var list = opts.pdvs || S.pdvs; var pts = '';
+  opts = opts || {}; var layer = opts.layer || 'statut'; var list = opts.pdvs || S.pdvs;
   var openAl = {}; S.alerts.forEach(function (a) { if (a.status !== 'résolue') openAl[a.target] = 1; });
   var col = function (p) { var st = pdvStatus(p);
     if (layer === 'ruptures') return openAl[p.id] ? '#B83227' : '#c9c6be';
     if (layer === 'nouveaux') return st === 'Nouveau actif' || st === 'Réactivé' ? '#E59A12' : '#c9c6be';
     return st === 'Inactif' ? '#9a9a9a' : st === 'Créé' ? '#ffffff' : st === 'Nouveau actif' || st === 'Réactivé' ? '#E59A12' : '#1D1D22'; };
-  list.forEach(function (p) { var c = col(p); pts += '<circle cx="' + (+p.x).toFixed(1) + '" cy="' + (+p.y).toFixed(1) + '" r="3.2" fill="' + c + '" stroke="' + (c === '#ffffff' ? '#1D1D22' : '#fff') + '" stroke-width=".8" data-a="pdv" data-x="' + p.id + '" style="cursor:pointer"><title>' + esc(p.name) + '</title></circle>'; });
-  var orgs = S.orgs.filter(function (o) { return o.type !== 'BBL' && CITIES[o.city]; }).map(function (o) { var xy = CITIES[o.city]; var dx = o.type === 'Partenaire' ? 14 : -14;
-    return '<g transform="translate(' + (xy[0] + dx) + ',' + (xy[1] - 20) + ')"><rect x="-7" y="-7" width="14" height="14" rx="3" fill="' + (o.type === 'Partenaire' ? '#E59A12' : '#1D1D22') + '" stroke="#fff"/><text y="3.5" font-size="8" text-anchor="middle" fill="#fff" font-family="Poppins" font-weight="700">' + o.type[0] + '</text></g>'; }).join('');
-  var labels = Object.keys(CITIES).map(function (n) { var xy = CITIES[n]; return '<text x="' + xy[0] + '" y="' + (xy[1] + 26) + '" font-size="9" text-anchor="middle" fill="#6a6a6a" font-family="Inter" font-weight="600" data-a="mapcity" data-x="' + n + '" style="cursor:pointer">' + n + '</text>'; }).join('');
-  var heat = layer === 'ruptures' ? Object.keys(CITIES).map(function (n) { var xy = CITIES[n]; var k = S.alerts.filter(function (a) { if (a.status === 'résolue') return false; var o = a.target.indexOf('org:') === 0 ? org(a.target.slice(4)) : null; var p = pdv(a.target); return (o && o.city === n) || (p && p.city === n); }).length;
-    return k ? '<circle cx="' + xy[0] + '" cy="' + xy[1] + '" r="' + (18 + k * 8) + '" fill="#B83227" opacity=".18"/>' : ''; }).join('') : '';
-  var fict = list.some(function (p) { return p.demoPos !== false && p.lat == null; });
-  return '<div class="map"><svg viewBox="20 15 310 330" role="img" aria-label="Carte des points de vente"><path d="' + CI_SHAPE + '" fill="#ECEAE4" stroke="#c9c6be" stroke-width="1.5"/>' +
-    '<path d="M262,300 L238,168 L200,62 M238,168 L214,205 L150,205 L72,182 M214,205 L118,318 M262,300 L118,318" stroke="#fff" stroke-width="3" fill="none"/>' +
-    heat + pts + orgs + labels + '<text x="322" y="340" font-size="7" text-anchor="end" fill="#9a9a9a">Carte schématique — ' + (fict ? 'positions approximatives (PDV sans GPS)' : 'positions GPS projetées') + '</text></svg></div>';
+  var points = list.map(function (p) { var pos = pdvLatLng(p); if (!pos) return null; var c = col(p);
+    return { id: p.id, ll: pos.ll, approx: pos.approx, color: c, stroke: c === '#ffffff' ? '#1D1D22' : '#fff', title: p.name + ' — ' + pdvStatus(p), action: 'pdv' }; }).filter(Boolean);
+  var marks = S.orgs.filter(function (o) { return o.type !== 'BBL' && CITY_GPS[o.city]; }).map(function (o) { var g = CITY_GPS[o.city], d = o.type === 'Partenaire' ? 0.03 : -0.03;
+    return { ll: [g[0] + 0.03, g[1] + d], label: o.type[0], color: o.type === 'Partenaire' ? '#E59A12' : '#1D1D22', title: o.type + ' · ' + shortName(o.id) }; });
+  var halos = layer === 'ruptures' ? Object.keys(CITY_GPS).map(function (n) { var k = S.alerts.filter(function (a) { if (a.status === 'résolue') return false; var o = a.target.indexOf('org:') === 0 ? org(a.target.slice(4)) : null; var p = pdv(a.target); return (o && o.city === n) || (p && p.city === n); }).length;
+    return k ? { ll: CITY_GPS[n], m: 4000 + k * 2500, color: '#B83227' } : null; }).filter(Boolean) : [];
+  return osmMap({ key: 'ci', points: points, marks: marks, halos: halos, filtre: opts.filtre || '', label: 'Carte des points de vente' });
 }
 function bars(data, h, opt) {
   h = h || 120; opt = opt || {}; var w = 340, pad = 4, max = Math.max.apply(null, [1].concat(data.map(function (d) { return d.v; }))); var bw = (w - pad) / data.length;
@@ -511,7 +508,7 @@ function mMap() {
   var L = UI.mapLayer, c = UI.mapCity; var list = c ? S.pdvs.filter(function (p) { return p.city === c; }) : S.pdvs; var st = {}; list.forEach(function (p) { var s = pdvStatus(p); st[s] = (st[s] || 0) + 1; });
   var q = (UI.q || '').toLowerCase(); var gpsN = list.filter(function (p) { return p.lat != null; }).length;
   return '<div class="seg mb8">' + [['statut', 'Statut PDV'], ['nouveaux', 'Conquête'], ['ruptures', 'Ruptures']].map(function (x) { return '<button class="' + (L === x[0] ? 'on' : '') + '" data-a="layer" data-x="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>' +
-    ciMap({ layer: L, pdvs: list }) + '<div class="row wrap mt8 xs muted" style="gap:10px"><span>● actif</span><span style="color:#E59A12">● nouveau / réactivé</span><span style="color:#9a9a9a">● inactif</span><span>○ créé</span><span>■ D / <span style="color:#E59A12">■</span> P</span><span>· touchez un point pour la fiche</span></div>' +
+    ciMap({ layer: L, pdvs: list, filtre: c || '' }) + '<div class="row wrap mt8 xs muted" style="gap:10px"><span>● actif</span><span style="color:#E59A12">● nouveau / réactivé</span><span style="color:#9a9a9a">● inactif</span><span>○ créé</span><span>■ D / <span style="color:#E59A12">■</span> P</span><span>· touchez un point pour la fiche</span></div>' +
     '<div class="row wrap mt12" style="gap:6px"><button class="chip ' + (!c ? 'g' : 'n') + '" data-a="mapcity" data-x="">National</button>' + Object.keys(CITIES).map(function (n) { return '<button class="chip ' + (c === n ? 'g' : 'n') + '" data-a="mapcity" data-x="' + n + '">' + n + '</button>'; }).join('') + '</div>' +
     '<div class="card mt12"><b>' + (c || 'Côte d’Ivoire') + '</b> <span class="xs muted">· ' + list.length + ' PDV · ' + gpsN + ' géolocalisé(s)</span><div class="grid3 mt8">' + ['Actif', 'Nouveau actif', 'Réactivé', 'Inactif', 'Créé'].map(function (s) { return '<div class="kpi" style="box-shadow:none;background:var(--soft-g)"><div class="l">' + s + '</div><div class="v" style="font-size:17px">' + (st[s] || 0) + '</div></div>'; }).join('') + '</div></div>' +
     '<label class="f" for="q">Rechercher un PDV</label><input class="inp" id="q" placeholder="Nom, code, commune ou téléphone" data-ch="search" value="' + esc(UI.q || '') + '">' +

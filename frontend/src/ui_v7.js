@@ -125,8 +125,7 @@ function visMap(a) {
   list = list.filter(function (p) { var o = org(p.org) || {}; return (!f.city || p.city === f.city) && (!f.zone || p.commune === f.zone) && (!f.com || p.com === f.com) && (!f.part || p.org === f.part || o.partner === f.part) && (!f.dist || p.org === f.dist) &&
     (!f.cdi || V.obs.some(function (ob) { return ob.pdv === p.id && ob.by === f.cdi; })) && (!f.gamme || (depBy[p.id] || []).some(function (d) { return d.gamme === f.gamme; })) && (!f.type || (depBy[p.id] || []).some(function (d) { return d.type === f.type; })); });
   var st = { bon: 0, moyen: 0, 'dégradé': 0, non: 0, ne: 0 };
-  var pts = list.map(function (p) { var s = pdvVisState(p.id).code; st[s]++; return '<circle cx="' + (+p.x).toFixed(1) + '" cy="' + (+p.y).toFixed(1) + '" r="3.4" fill="' + VIS_COLOR[s] + '" stroke="#fff" stroke-width=".8" data-a="vispdv" data-x="' + p.id + '" style="cursor:pointer"><title>' + esc(p.name + ' — ' + visLbl(s)) + '</title></circle>'; }).join('');
-  var labels = Object.keys(CITIES).map(function (n) { var xy = CITIES[n]; return '<text x="' + xy[0] + '" y="' + (xy[1] + 26) + '" font-size="9" text-anchor="middle" fill="#6a6a6a" font-weight="600">' + n + '</text>'; }).join('');
+  var pts = list.map(function (p) { var s = pdvVisState(p.id).code; st[s]++; var pos = pdvLatLng(p); return pos ? { id: p.id, ll: pos.ll, approx: pos.approx, color: VIS_COLOR[s], title: p.name + ' — ' + visLbl(s), action: 'vispdv' } : null; }).filter(Boolean);
   var opt = function (id, lbl, arr) { return '<div><label class="f" for="' + id + '">' + lbl + '</label><select id="' + id + '" class="inp" data-ch="vmf" data-x="' + id.slice(3) + '"><option value="">Tous</option>' + arr.map(function (x) { return '<option value="' + esc(x[0]) + '"' + (f[id.slice(3)] === x[0] ? ' selected' : '') + '>' + esc(x[1]) + '</option>'; }).join('') + '</select></div>'; };
   var uniq = function (arr) { return arr.filter(function (x, i) { return arr.indexOf(x) === i && x; }).sort(); };
   var all = visPdvsInScope(a);
@@ -134,8 +133,8 @@ function visMap(a) {
     opt('vm_com', 'Commercial BBL', S.users.filter(function (u) { return u.role === 'COM'; }).map(function (u) { return [u.id, u.name]; })) + opt('vm_part', 'Partenaire', S.orgs.filter(function (o) { return o.type === 'Partenaire'; }).map(function (o) { return [o.id, shortName(o.id)]; })) +
     opt('vm_dist', 'Distributeur', S.orgs.filter(function (o) { return o.type === 'Distributeur'; }).map(function (o) { return [o.id, shortName(o.id)]; })) + opt('vm_cdi', 'Commercial externe', S.users.filter(function (u) { return u.role === 'CDI'; }).map(function (u) { return [u.id, u.name]; })) +
     opt('vm_gamme', 'Gamme', V.gammes.map(function (g) { return [g, g]; })) + opt('vm_type', 'Type de support', V.types.map(function (t) { return [t, t]; })) + '</div></div>' +
-    '<div class="map"><svg viewBox="20 15 310 330" role="img" aria-label="Cartographie de la visibilité"><path d="' + CI_SHAPE + '" fill="#ECEAE4" stroke="#c9c6be" stroke-width="1.5"/>' + pts + labels + '</svg></div>' +
-    '<div class="row wrap mt8 xs" style="gap:10px">' + ['bon', 'moyen', 'dégradé', 'non', 'ne'].map(function (s) { return '<span><b style="color:' + VIS_COLOR[s] + '">●</b> ' + visLbl(s) + ' (' + st[s] + ')</span>'; }).join('') + '</div><p class="xs muted">Carte schématique (positions GPS projetées). Touchez un point pour la fiche visibilité du PDV. Couleurs proposées par le cahier des charges, à confirmer (21.18).</p>';
+    osmMap({ key: 'vis', points: pts, filtre: JSON.stringify(f), label: 'Cartographie de la visibilité' }) +
+    '<div class="row wrap mt8 xs" style="gap:10px">' + ['bon', 'moyen', 'dégradé', 'non', 'ne'].map(function (s) { return '<span><b style="color:' + VIS_COLOR[s] + '">●</b> ' + visLbl(s) + ' (' + st[s] + ')</span>'; }).join('') + '</div><p class="xs muted">Touchez un point pour la fiche visibilité du PDV. Couleurs proposées par le cahier des charges, à confirmer (21.18).</p>';
 }
 function visPdvSheet(id) {
   var p = pdv(id); if (!p) return '<h3>PDV introuvable</h3>'; var V = vis(); var s = pdvVisState(id);

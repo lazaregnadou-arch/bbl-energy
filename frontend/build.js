@@ -12,15 +12,18 @@ const A = f => fs.readFileSync(path.join(SRC, f), 'utf8');
 const engine = fs.readFileSync(path.join(__dirname, '..', 'shared', 'engine.js'), 'utf8'), ui0 = A('ui.js'), ui7 = A('ui_v7.js');
 const BOOT = '/* ============ Démarrage ============ */';
 if (ui0.indexOf(BOOT) < 0) { console.error('Repère de démarrage introuvable dans ui.js'); process.exit(1); }
-const ui = ui0.replace(BOOT, () => ui7 + '\n' + A('layout.js') + '\n' + BOOT); // module V7.0 puis mise en page (menu, pagination), avant le démarrage
+const ui = ui0.replace(BOOT, () => ui7 + '\n' + A('carte.js') + '\n' + A('layout.js') + '\n' + BOOT); // module V7.0, cartes OpenStreetMap, mise en page (menu, pagination), avant le démarrage
+const V = f => fs.readFileSync(path.join(__dirname, 'vendor', f), 'utf8'); // bibliothèques tierces intégrées (Leaflet, licence BSD-2 : vendor/leaflet/LICENSE)
+const leafletJs = V('leaflet/leaflet.js').replace(/\/\/# sourceMappingURL=.*$/m, ''), leafletCss = V('leaflet/leaflet.css');
 const version = (engine.match(/ENGINE_VERSION = (\d+)/) || [])[1] || '?';
-for (const [n, src] of [['engine.js', engine], ['ui.js', ui]]) { try { new Function(src); } catch (e) { console.error('Erreur de syntaxe dans ' + n + ' : ' + e.message); process.exit(1); } }
-if (/<\/script/i.test(engine + ui)) { console.error('Séquence </script interdite dans le code'); process.exit(1); }
+for (const [n, src] of [['engine.js', engine], ['ui.js', ui], ['leaflet.js', leafletJs]]) { try { new Function(src); } catch (e) { console.error('Erreur de syntaxe dans ' + n + ' : ' + e.message); process.exit(1); } }
+if (/<\/script/i.test(engine + ui + leafletJs) || /<\/style/i.test(leafletCss)) { console.error('Séquence </script interdite dans le code'); process.exit(1); }
 const html = A('index.template.html')
   .replace('{{TITLE}}', () => CFG.config.appTitle)
   .replace('{{CONFIG}}', () => JSON.stringify(CFG.config))
   .replace('{{ICONS}}', () => A('head_icons.html'))
-  .replace('{{CSS}}', () => A('styles.css'))
+  .replace('{{CSS}}', () => leafletCss + '\n' + A('styles.css'))
+  .replace('{{LEAFLET}}', () => leafletJs)
   .replace('{{LOGO}}', () => A('logo.b64.txt').trim())
   .replace('{{ENGINE}}', () => engine).replace('{{UI}}', () => ui)
   .replace('{{VERSION}}', version + '.0').replace('{{DATE}}', new Date().toISOString().slice(0, 16).replace('T', ' '));
