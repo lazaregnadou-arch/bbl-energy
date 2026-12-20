@@ -48,9 +48,18 @@ CREATE OR REPLACE VIEW v_grand_livre AS SELECT to_timestamp((data->>'ts')::doubl
 const CHUNK = 2000;
 
 function createDb(opts) {
-  const url = opts.url, schema = opts.schema || null;
+  /* sslmode=require (adresse Neon) : pg le traite aujourd'hui comme verify-full (certificat vérifié) mais l'affaiblira en v9 ;
+     on l'écrit explicitement verify-full pour garder la vérification du certificat, sans avertissement. */
+  const url = /[?&]uselibpqcompat=/.test(String(opts.url)) ? opts.url : String(opts.url || '').replace(/([?&]sslmode=)(require|prefer|verify-ca)\b/, '$1verify-full') || opts.url;
+  const schema = opts.schema || null;
   if (schema && !/^[a-z_][a-z0-9_]{0,62}$/.test(schema)) throw new Error('DB_SCHEMA invalide (lettres minuscules, chiffres, _).');
+  /* Neon (PostgreSQL hébergé) : l'adresse fournie contient sslmode=require (TLS, certificat vérifié par pg) et channel_binding=require.
+     L'adresse « -pooler » passe par PgBouncer, qui refuse le paramètre de démarrage search_path : DB_SCHEMA exige l'adresse directe.
+     Neon met la base en veille après quelques minutes d'inactivité : les connexions inactives coupées sont journalisées (pool.on('error'))
+     et la requête suivante se reconnecte ; le délai de connexion couvre le réveil de la base. */
+  if (schema && /-pooler\./.test(String(url))) throw new Error('DB_SCHEMA est incompatible avec l’adresse « -pooler » de Neon : utilisez l’adresse directe ou retirez DB_SCHEMA.');
   const pool = new pg.Pool({ connectionString: url, max: opts.max || 10, types, options: schema ? '-c search_path=' + schema : undefined,
+    connectionTimeoutMillis: 30000, keepAlive: true, enableChannelBinding: /[?&]channel_binding=require\b/.test(String(url)),
     ssl: process.env.PGSSL === '1' ? { rejectUnauthorized: process.env.PGSSL_NO_VERIFY !== '1' } : undefined });
   pool.on('error', e => console.error(new Date().toISOString(), 'PostgreSQL (connexion inactive) :', e.message));
 

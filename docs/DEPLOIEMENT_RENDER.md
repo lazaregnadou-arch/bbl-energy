@@ -9,7 +9,7 @@ La recette (environnement d’essai séparé) est décrite dans `docs/RECETTE.md
 
 - L’application est **un seul service web** Node.js 24 : le backend (`backend/`) sert l’interface construite par le frontend (`frontend/dist`). Une seule dépendance, le pilote PostgreSQL `pg`.
 - ⚠️ **Depuis la séparation backend / frontend, les commandes du service changent** : *Build Command* `npm ci --omit=dev && npm run build`, *Start Command* `node backend/src/server.js --auto-init`. À modifier dans **Settings** du service (production et recette, créés à la main) **avant** de déployer cette version, sinon le déploiement échoue.
-- Depuis la v7.1, la base **PostgreSQL** (service Render « PostgreSQL », variable `DATABASE_URL` = *Internal Database URL*) contient tout : comptes, ventes, stocks, visites, **photos et preuves**, rapports IA, journal. `DATA_DIR` ne reçoit plus que les sauvegardes. Reprise d’une base SQLite existante : `npm run migrer:sqlite -- /var/data/bbl.db` depuis l’onglet **Shell** du service, une fois `DATABASE_URL` renseignée (`docs/INSTALLATION.md`).
+- Depuis la v7.1, la base **PostgreSQL**, hébergée chez **Neon** (neon.tech, hors de Render ; variable `DATABASE_URL` = adresse de connexion Neon, § 3 bis), contient tout : comptes, ventes, stocks, visites, **photos et preuves**, rapports IA, journal. `DATA_DIR` ne reçoit plus que les sauvegardes. Reprise d’une base SQLite existante : `npm run migrer:sqlite -- /var/data/bbl.db` depuis l’onglet **Shell** du service, une fois `DATABASE_URL` renseignée (`docs/INSTALLATION.md`).
 - Sur Render, `DATA_DIR` doit être un **disque persistant** monté sur `/var/data` (sauvegardes). Sans `DATABASE_URL` ou sans disque, le démarrage est refusé.
 - **Garde-fou** : sur Render, la production **refuse de démarrer** si `DATA_DIR` n’est pas défini. Elle affiche alors dans les journaux « Démarrage refusé : stockage non persistant ».
 - **Mot de passe administrateur obligatoire** : au tout premier démarrage sur un disque vide, `ADMIN_PASSWORD` (10 caractères minimum) doit être défini. Sinon le démarrage est refusé et aucune base n’est créée. Aucun mot de passe n’est jamais écrit dans les journaux.
@@ -46,12 +46,27 @@ Dans <https://dashboard.render.com> → projet *My project* → service **bbl-en
    - *Mount Path* : `/var/data` ;
    - *Size* : `1` Go.
 4. **Environment → Add Environment Variable** :
+   - `DATABASE_URL` = adresse de connexion du projet Neon de production (§ 3 bis) ;
    - `DATA_DIR` = `/var/data` ;
    - `BACKUP_KEEP` = `30` ;
    - `DB_BACKUP_KEEP` = `7`.
    - Vérifier aussi que `NODE_VERSION` vaut `24`, et que `ADMIN_PASSWORD` est défini avec **au moins 10 caractères**. Sinon, saisissez-en un nouveau, conservé dans un endroit sûr.
 5. Enregistrer. Render redémarre le service sur l’**ancienne version** (`cf50b67`), qui crée une base vide sur le disque. C’est normal, puisqu’aucune donnée n’existait.
 6. Vérifier dans **Logs** la ligne `Base de production créée`, puis la connexion avec `admin`.
+
+## 3 bis. Base de données Neon (🔐 vous, sur <https://console.neon.tech>)
+
+1. **Créer un projet** par environnement : `bbl-production` et `bbl-recette`, région **AWS Europe Central 1 (Frankfurt)**, la même que Render. Base : `bbl`.
+   Jamais une *branche* Neon de la production pour la recette : elle en copierait les données réelles.
+2. **Connect** → base `bbl` → cocher **Connection pooling** → copier l’adresse complète :
+   `postgresql://…@ep-…-pooler.eu-central-1.aws.neon.tech/bbl?sslmode=require&channel_binding=require`.
+   La coller dans Render → **Environment** → `DATABASE_URL` (valeur secrète : ne jamais l’écrire dans un fichier publié). `PGSSL` est inutile : l’adresse impose déjà le chiffrement.
+3. Ne pas définir `DB_SCHEMA` avec l’adresse *pooler* (refusé au démarrage) ; le serveur crée lui-même ses tables au premier démarrage.
+4. **Points d’attention** :
+   - offre gratuite : **0,5 Go** par projet, et **les photos sont stockées dans la base** (environ 50 à 100 Ko chacune) : surveiller *Storage* dans la console Neon et passer à l’offre payante avant la limite ;
+   - la base se met en **veille** après quelques minutes sans activité : la première requête qui suit attend son réveil (en général moins d’une seconde) ; les connexions coupées pendant la veille sont rétablies automatiquement ;
+   - Neon permet de **restaurer la base à un instant passé** (durée selon l’offre) : cela complète, sans les remplacer, les sauvegardes du disque `/var/data` et la copie hors site.
+5. Reprise d’une base existante : copie intégrale téléchargée depuis l’ancienne production, puis `--restaurer-complet` avec `DATABASE_URL` pointant vers Neon (`docs/SAUVEGARDE_RESTAURATION.md`).
 
 ## 4. Mettre à jour la production avec la nouvelle version — après validation de la recette
 
@@ -82,7 +97,7 @@ Publication et déploiement :
 
 | Élément | Emplacement sur le disque | Vérification |
 |---|---|---|
-| Base PostgreSQL (v7.1) | service Render `bbl-db` (*Internal Database URL* dans `DATABASE_URL`) | conservée après redémarrage |
+| Base PostgreSQL (v7.1) | projet **Neon** `bbl-production` (adresse dans `DATABASE_URL`) | conservée après redémarrage |
 | Photos et preuves | dans la base (table `photos`), accès contrôlé par profil | photo relue après redémarrage (HTTP 200, image/png) |
 | Sauvegardes des données | `/var/data/backups/bbl-…json.gz` (toutes les 6 h, au démarrage, à l’arrêt) | présentes |
 | Copies intégrales (photos comprises) | `/var/data/backups/bbl-complet-….json.gz` (quotidiennes, 7 conservées) | présentes |
@@ -93,7 +108,7 @@ Aucune écriture n’a lieu hors de `DATA_DIR`, sauf l’interface construite pa
 
 Réglages de l'interface (facultatifs) : le fichier `frontend/.env` n'est pas publié sur GitHub ; sur Render, ajouter les variables `BBL_…`
 (`BBL_SYNC_SECONDS`, `BBL_APP_TITLE`…, voir `frontend/.env.exemple`) dans **Environment** : elles sont lues pendant le *Build*, donc relancer un déploiement après modification.
-Ces sauvegardes sont sur le **même disque** que la base : organisez en plus une copie hors site (`docs/SAUVEGARDE_RESTAURATION.md`, § 3).
+Ces sauvegardes sont sur le disque du service Render, séparé de la base Neon : organisez en plus une copie hors site (`docs/SAUVEGARDE_RESTAURATION.md`, § 3).
 
 ## 7. Publier sur GitHub — uniquement sur autorisation explicite
 

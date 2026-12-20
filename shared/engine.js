@@ -780,19 +780,26 @@ var CMD = {
     if (a.role === 'commercial') { var pp = pdv(al.target); must(pp && pp.com === a.ref, 'Alerte hors de votre portefeuille.'); }
     al.status = 'résolue'; al.resolvedAt = now(); al.note += ' · traitée par ' + who() + (str(p.note) ? ' : ' + str(p.note, 200) : ''); audit('Alerte ' + al.id + ' traitée'); return { msg: 'Alerte marquée comme traitée' }; },
   /* ----- commercial terrain ----- */
-  pdvCreate: function (p, a) { needRole(a, ['commercial']); var name = str(p.name, 80); must(name, 'Nom obligatoire.');
-    must(S.orgs.some(function (z) { return z.com === a.ref; }), 'Aucun distributeur ni partenaire ne vous est rattaché : le DCM doit d’abord vous en rattacher un (Paramètres › Comptes).');
-    var o = org(p.org); must(o && o.com === a.ref, 'Choisissez le distributeur ou le partenaire qui livrera ce PDV.');
+  /* création d'un PDV : par le commercial BBL (visite, fiche) ou, depuis le formulaire de vente (arbitrage du 20/12/2026), par la structure
+     elle-même (distributeur, partenaire, commercial externe) : le PDV est alors rattaché à SA structure, suivi par le commercial BBL de la
+     structure, qui est notifié pour le vérifier à sa prochaine visite ; l'anti-doublon s'applique dans tous les cas. */
+  pdvCreate: function (p, a) { needRole(a, ['commercial', 'distributeur', 'partenaire', 'cdi']); var name = str(p.name, 80); must(name, 'Nom obligatoire.');
+    var bySt = a.role !== 'commercial', o;
+    if (bySt) { o = orgOfActor(a); must(o, 'Organisation introuvable.'); must(o.com, 'Votre structure n’a pas de commercial BBL rattaché : contactez le DCM.'); }
+    else { must(S.orgs.some(function (z) { return z.com === a.ref; }), 'Aucun distributeur ni partenaire ne vous est rattaché : le DCM doit d’abord vous en rattacher un (Paramètres › Comptes).');
+      o = org(p.org); must(o && o.com === a.ref, 'Choisissez le distributeur ou le partenaire qui livrera ce PDV.'); }
     // garde-fou anti-doublon côté serveur : un PDV quasi certainement identique n'est jamais recréé sans confirmation explicite du commercial
     var dup = pdvMatch({ name: name, tel: p.tel, lat: p.lat, lng: p.lng, phash: p.phash }).filter(function (c) { return c.level === 'sûr'; })[0];
-    if (dup && !p.confirmNew) fail('Ce point de vente existe déjà : ' + dup.name + ' (' + dup.code + ', ' + dup.reasons.join(', ') + '). Faites la visite sur ce PDV.');
+    if (dup && bySt && dup.org !== o.id) fail('Ce point de vente semble déjà enregistré par une autre structure (' + dup.reasons.join(', ') + ') : contactez votre commercial BBL avant de le créer.');
+    if (dup && !p.confirmNew) fail('Ce point de vente existe déjà : ' + dup.name + ' (' + dup.code + ', ' + dup.reasons.join(', ') + ').' + (bySt ? ' Choisissez-le dans la liste de la vente.' : ' Faites la visite sur ce PDV.'));
     var city = CITIES[p.city] ? p.city : 'Abidjan'; must(str(p.commune), 'Commune / quartier obligatoire.');
     var lat = p.lat != null ? +p.lat : null, lng = p.lng != null ? +p.lng : null; if (lat != null) must(lat > 3 && lat < 12 && lng > -10 && lng < -1.5, 'Coordonnées GPS hors Côte d’Ivoire.');
     var xy = lat != null ? gpsToMap(lat, lng) : [CITIES[city][0] + rnd(-10, 10), CITIES[city][1] + rnd(-8, 8)];
     var n = S.pdvs.length + 1; while (pdv('pdv' + n + 'n')) n++;
-    var x = { id: 'pdv' + n + 'n', code: 'PDV-CI-' + city.slice(0, 3).toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '') + '-' + String(n).padStart(5, '0'), name: name, type: PDV_TYPES.indexOf(p.type) >= 0 ? p.type : 'Boutique', city: city, commune: str(p.commune, 60), org: o.id, com: a.ref,
+    var x = { id: 'pdv' + n + 'n', code: 'PDV-CI-' + city.slice(0, 3).toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '') + '-' + String(n).padStart(5, '0'), name: name, type: PDV_TYPES.indexOf(p.type) >= 0 ? p.type : 'Boutique', city: city, commune: str(p.commune, 60), org: o.id, com: bySt ? o.com : a.ref, createdBy: bySt ? actorKey(a) : null,
       x: xy[0], y: xy[1], lat: lat, lng: lng, gpsAcc: p.acc != null ? intOf(p.acc) : null, classe: ['A', 'B', 'C'].indexOf(p.classe) >= 0 ? p.classe : 'C', created: now(), firstSale: null, lastSale: null, lastVisit: null, phone: str(p.tel, 30) || '—', stock: {}, stockAt: null, alc: !!p.alc, photoId: p.photoId || null, phash: /^[0-9a-f]{16}$/.test(p.phash || '') ? [p.phash] : [] };
-    S.pdvs.push(x); audit('Création du PDV « ' + name + ' » par ' + who() + (dup ? ' (ressemblance avec ' + dup.name + ' écartée par le commercial)' : '')); return { id: x.id, msg: 'PDV créé' + (lat == null ? ' (sans position GPS : à compléter lors de la prochaine visite)' : '') + ' — la première vente l’activera' }; },
+    S.pdvs.push(x); audit('Création du PDV « ' + name + ' » par ' + who() + (bySt ? ' depuis une vente' : '') + (dup ? ' (ressemblance avec ' + dup.name + ' écartée par ' + (bySt ? 'la structure' : 'le commercial') + ')' : ''));
+    if (bySt) notify(o.com, 'Nouveau PDV créé par ' + shortName(o.id), name + ' · ' + x.commune + ' · ' + x.code + ' : à vérifier lors de votre prochaine visite'); return { id: x.id, msg: 'PDV créé' + (lat == null ? ' (sans position GPS : à compléter lors de la prochaine visite)' : '') + ' — la première vente l’activera' }; },
   visitFinish: function (p, a) { needRole(a, ['commercial', 'distributeur', 'partenaire', 'cdi']); var key = actorKey(a); var me = a.role === 'commercial' ? user(a.ref) : null; var x = pdv(p.pdv);
     must(pdvAllowed(a, x), 'PDV hors de votre portefeuille.'); if (a.role === 'commercial') must(me, 'Commercial introuvable.');
     must(p.result, 'Résultat de la visite obligatoire.'); must(p.photo || p.photoId || p.photoHash, 'Photo du point de vente obligatoire.');

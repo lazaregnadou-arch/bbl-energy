@@ -165,3 +165,33 @@ test('visite d’un PDV hors portefeuille refusée', () => {
   const S = fresh(); const other = S.pdvs.find(x => x.com && x.com !== 'com1');
   rejects(() => run('visitStart', { pdv: other.id, vid: vid() }, COM), /hors de votre portefeuille/);
 });
+
+/* ---------- création d'un PDV depuis le formulaire de vente (arbitrage du 20/12/2026) ---------- */
+test('PDV créé par la structure : rattaché à elle, suivi par son commercial BBL, qui est notifié', () => {
+  const S = fresh(); const o = S.orgs.find(x => x.id === 'd1');
+  const r = run('pdvCreate', { name: 'Maquis Tantie Rose', commune: 'Yopougon', city: 'Abidjan', tel: '07 11 22 33 44', org: 'd3' }, D1);
+  const p = S.pdvs.find(x => x.id === r.id);
+  assert.equal(p.org, 'd1', 'toujours SA structure, quel que soit le champ org envoyé'); assert.equal(p.com, o.com); assert.equal(p.createdBy, 'org:d1');
+  assert.ok(S.notifs.some(n => n.to === o.com && /Nouveau PDV/.test(n.title) && n.body.includes('Maquis Tantie Rose')));
+  const s = run('sale', { pdv: p.id, lines: [{ sku: SKU, packs: 1 }] }, D1); assert.ok(s.id, 'vente immédiate possible sur le nouveau PDV');
+});
+
+test('PDV créé par un partenaire et par un commercial externe : rattaché à leur structure', () => {
+  const S = fresh();
+  const rp = run('pdvCreate', { name: 'Cave Partenaire Test', commune: 'Cocody', city: 'Abidjan' }, { role: 'partenaire', ref: 'p1' });
+  assert.equal(S.pdvs.find(x => x.id === rp.id).org, 'p1');
+  const cdi = S.users.find(u => u.role === 'cdi' || /^ci/.test(u.id));
+  if (cdi) { const rc = run('pdvCreate', { name: 'Kiosque Externe Test', commune: 'Abobo', city: 'Abidjan' }, { role: 'cdi', ref: cdi.id }); assert.equal(S.pdvs.find(x => x.id === rc.id).org, cdi.org); }
+  rejects(() => run('pdvCreate', { name: 'Interdit', commune: 'Abobo' }, { role: 'pdv', ref: S.pdvs[0].id }), /non autorisée/);
+  rejects(() => run('pdvCreate', { name: 'Interdit', commune: 'Abobo' }, { role: 'gest', ref: 'g1' }), /non autorisée/);
+});
+
+test('anti-doublon depuis la vente : le PDV d’une autre structure n’est jamais nommé', () => {
+  const S = fresh(); const other = S.pdvs.find(x => x.org !== 'd1' && x.phone && /\d{2}.*\d{2}$/.test(x.phone) && !/•/.test(x.phone));
+  const own = S.pdvs.find(x => x.org === 'd1');
+  own.phone = '07 98 76 54 32';
+  assert.throws(() => run('pdvCreate', { name: own.name, commune: own.commune, tel: '0798765432' }, D1), e => e.biz && e.message.includes(own.name) && /Choisissez-le dans la liste/.test(e.message));
+  const far = S.pdvs.find(x => x.org === 'd2'); far.phone = '05 44 33 22 11';
+  assert.throws(() => run('pdvCreate', { name: far.name, commune: far.commune, tel: '0544332211' }, D1), e => e.biz && !e.message.includes(far.name) && /autre structure/.test(e.message));
+  void other;
+});

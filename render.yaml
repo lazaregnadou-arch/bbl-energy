@@ -1,20 +1,15 @@
-# Déploiement Render (« Blueprint ») : un service web permanent + une base PostgreSQL gérée + un petit disque pour les sauvegardes fichiers.
+# Déploiement Render (« Blueprint ») : un service web permanent + un petit disque pour les sauvegardes fichiers.
+# Base de données : PostgreSQL hébergé chez NEON (neon.tech), hors de Render : projet Neon en région AWS Europe Central 1 (Francfort),
+# la même que le service Render, pour limiter la latence. DATABASE_URL = adresse de connexion Neon, saisie à la main dans Render.
 # Les données (comptes, opérations, PHOTOS, rapports) sont dans PostgreSQL ; le disque DATA_DIR = /var/data ne reçoit que les sauvegardes
 # compressées et les copies intégrales quotidiennes.
-# Coût indicatif (à vérifier sur render.com/pricing) : service Starter ~7 USD/mois + PostgreSQL Basic ~6 USD/mois + disque 1 Go ~0,25 USD/mois.
-# Les offres gratuites ne conviennent PAS en production (base PostgreSQL gratuite supprimée après 30 jours, mise en veille du service).
+# Coût indicatif (à vérifier sur render.com/pricing et neon.tech/pricing) : service Starter ~7 USD/mois + disque 1 Go ~0,25 USD/mois + offre Neon.
+# Le service Render gratuit ne convient PAS en production (mise en veille). Offre gratuite Neon : 0,5 Go par projet, base mise en veille
+# après quelques minutes sans activité (réveil automatique en moins d’une seconde) ; les PHOTOS sont stockées dans la base : surveiller le volume.
 # IMPORTANT : le service de production existant « bbl-energy » a été créé à la main dans Render. Ce fichier ne modifie donc PAS
-# ses réglages : créer la base PostgreSQL (« New › PostgreSQL », même région) et renseigner DATABASE_URL (Internal Database URL)
+# ses réglages : renseigner DATABASE_URL (adresse de connexion Neon)
 # dans la page Render du service (voir docs/DEPLOIEMENT_RENDER.md). Les données SQLite existantes se reprennent avec
 # « npm run migrer:sqlite » (voir docs/INSTALLATION.md). Ne pas créer de Blueprint à partir de ce fichier tant que ce service existe.
-databases:
-  - name: bbl-db
-    plan: basic-256mb
-    region: frankfurt
-    databaseName: bbl
-    user: bbl
-    ipAllowList: []   # aucune connexion depuis Internet : seul le service ci-dessous (réseau privé Render) y accède
-
 services:
   - type: web
     name: bbl-energy
@@ -36,9 +31,7 @@ services:
       - key: NODE_NO_WARNINGS
         value: "1"
       - key: DATABASE_URL
-        fromDatabase:
-          name: bbl-db
-          property: connectionString
+        sync: false   # SECRET : Neon › projet de production › Connect › adresse « Pooled connection » (…-pooler…?sslmode=require&channel_binding=require)
       - key: DATA_DIR
         value: /var/data
       - key: TRUST_PROXY

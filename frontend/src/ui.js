@@ -679,12 +679,13 @@ function newPdvSheet() {
   if (f.dups) return '<h3>Doublon possible</h3><p class="small muted">Des PDV proches portent un nom similaire. Vérifiez avant de créer :</p>' +
     '<div class="list mt8">' + f.dups.map(function (p) { return '<div class="it"><div style="flex:1"><div class="t">' + esc(p.name) + '</div><div class="xs muted">' + p.code + ' · ' + (p.d != null ? 'à ' + Math.round(p.d) + ' m · ' : '') + esc(p.commune) + '</div></div><button class="chip" data-a="npuse" data-x="' + p.id + '">C’est lui</button></div>'; }).join('') + '</div>' +
     '<button class="btn line mt12" data-a="npforce">Non, créer un nouveau PDV</button>';
-  var city = f.city || (user(S.session.com) || {}).city || 'Abidjan';
-  return '<h3>Nouveau point de vente</h3><label class="f" for="np_name">Nom commercial</label><input id="np_name" class="inp" value="' + esc(f.name || '') + '" placeholder="Ex. Maquis Le Baobab">' +
+  var so = f.sellOrg ? org(f.sellOrg) : null; // création depuis le formulaire de vente d'une structure
+  var city = f.city || (so ? so.city : (user(S.session.com) || {}).city) || 'Abidjan'; if (!CITIES[city]) city = 'Abidjan';
+  return '<h3>Nouveau point de vente</h3>' + (so ? '<p class="xs muted">Rattaché à ' + esc(so.name) + '. Votre commercial BBL est prévenu et le vérifiera à sa prochaine visite. La vente continue ensuite sur ce PDV.</p>' : '') + '<label class="f" for="np_name">Nom commercial</label><input id="np_name" class="inp" value="' + esc(f.name || '') + '" placeholder="Ex. Maquis Le Baobab">' +
     '<div class="grid2"><div><label class="f" for="np_type">Type</label><select id="np_type" class="inp">' + PDV_TYPES.map(function (t) { return '<option' + (f.type === t ? ' selected' : '') + '>' + t + '</option>'; }).join('') + '</select></div><div><label class="f" for="np_cls">Classe</label><select id="np_cls" class="inp">' + ['A', 'B', 'C'].map(function (c) { return '<option' + ((f.classe || 'C') === c ? ' selected' : '') + '>' + c + '</option>'; }).join('') + '</select></div></div>' +
     '<div class="grid2"><div><label class="f" for="np_city">Ville</label><select id="np_city" class="inp" data-ch="npcity">' + Object.keys(CITIES).map(function (c) { return '<option' + (city === c ? ' selected' : '') + '>' + c + '</option>'; }).join('') + '</select></div><div><label class="f" for="np_com">Commune / quartier</label><input id="np_com" class="inp" list="np_coms" value="' + esc(f.commune || '') + '"><datalist id="np_coms">' + (city === 'Abidjan' ? COMMUNES : [city]).map(function (c) { return '<option value="' + c + '">'; }).join('') + '</datalist></div></div>' +
     '<label class="f" for="np_tel">Téléphone du responsable</label><input id="np_tel" class="inp" inputmode="tel" placeholder="07 00 00 00 00" value="' + esc(f.tel || '') + '">' +
-    '<label class="f" for="np_org">Rattachement</label><select id="np_org" class="inp">' + S.orgs.filter(function (o) { return o.com === S.session.com; }).map(function (o) { return '<option value="' + o.id + '"' + (f.org === o.id ? ' selected' : '') + '>' + esc(o.name) + '</option>'; }).join('') + '</select>' +
+    (so ? '' : '<label class="f" for="np_org">Rattachement</label><select id="np_org" class="inp">' + S.orgs.filter(function (o) { return o.com === S.session.com; }).map(function (o) { return '<option value="' + o.id + '"' + (f.org === o.id ? ' selected' : '') + '>' + esc(o.name) + '</option>'; }).join('') + '</select>') +
     '<label class="row small mt12" style="gap:8px"><input type="checkbox" id="np_alc" ' + (f.alc ? 'checked' : '') + '> Licence de vente d’alcool vérifiée</label>' +
     '<div class="card flat mt12"><div class="row between"><span class="small">Position GPS</span><b class="small">' + (f.gps ? (f.gps.err ? '<span style="color:#B83227">' + esc(f.gps.err) + '</span>' : f.gps.lat.toFixed(5) + ', ' + f.gps.lng.toFixed(5) + ' (±' + f.gps.acc + ' m)') : 'non capturée') + '</b></div><button class="btn line sm mt8" style="width:100%" data-a="npgps">📍 Capturer ma position (devant le PDV)</button></div>' +
     '<button class="btn gold mt16" data-a="npgo">Enregistrer le PDV</button>';
@@ -787,15 +788,31 @@ function oStock(o, loc) {
     (ROLE() !== 'cdi' ? '<div class="grid2"><button class="btn line" data-a="rqform" data-x="' + loc + '">Demander un mouvement</button><button class="btn line" data-a="dfform" data-x="' + loc + '">⚠️ Déclarer des défectueux</button></div>' + myRequests(loc) +
     (D.length ? '<div class="sec-t">Mes produits défectueux</div><div class="card list">' + D.slice(0, 6).map(defRow).join('') + '</div>' : '') : '');
 }
+/* choix du PDV de la vente : saisie au clavier (nom, quartier, ville, code ou téléphone), suggestions à toucher */
+function pdvMatchQ(p, q) { var n = function (s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); };
+  var t = n(q).trim(); if (!t) return false; var digits = t.replace(/\D/g, '');
+  return t.split(/\s+/).every(function (w) { return n(p.name + ' ' + p.commune + ' ' + p.city + ' ' + p.code).indexOf(w) >= 0; }) || (digits.length >= 4 && String(p.phone || '').replace(/\D/g, '').indexOf(digits) >= 0); }
+function sellPdvField(f, pdvs) {
+  var sel = f.pdv && pdv(f.pdv);
+  if (sel) return '<label class="f">PDV</label><div class="row between card flat" style="gap:8px;padding:10px 12px"><div><div class="t">' + esc(sel.name) + '</div><div class="xs muted">' + esc([sel.commune, sel.city, sel.code].filter(Boolean).join(' · ')) + '</div></div><button class="btn line sm" data-a="sellpdvclear">Changer</button></div>';
+  var q = UI.sellq || '', hits = q.trim() ? pdvs.filter(function (p) { return pdvMatchQ(p, q); }).sort(function (a, b) { return a.name.localeCompare(b.name); }) : [];
+  var create = '<button class="btn ' + (hits.length ? 'line sm' : 'gold') + ' mt8" style="width:100%" data-a="sellnewpdv">＋ Créer le point de vente « ' + esc(q.trim()) + ' »</button>';
+  return '<label class="f" for="sellq">PDV</label><input id="sellq" class="inp" data-ch="sellq" autocomplete="off" value="' + esc(q) + '" placeholder="Tapez le nom, le quartier ou le téléphone du PDV" aria-describedby="sellq_h">' +
+    (!q.trim() ? '<div class="xs muted mt8" id="sellq_h">' + pdvs.length + ' PDV rattachés à votre structure</div>'
+      : !hits.length ? '<div id="sellq_h"><div class="xs mt8" style="color:#B83227">Aucun de vos PDV ne correspond à « ' + esc(q) + ' ».</div>' + create + '</div>'
+      : '<div id="sellq_h"><div class="list mt8" role="listbox" aria-label="PDV correspondants">' + hits.slice(0, 8).map(function (p) { return '<div class="it" role="option" tabindex="0" data-a="sellpdvpick" data-x="' + p.id + '" style="cursor:pointer"><div style="flex:1"><div class="t">' + esc(p.name) + '</div><div class="xs muted">' + esc([p.commune, p.city].filter(Boolean).join(' · ')) + '</div></div>›</div>'; }).join('') +
+        (hits.length > 8 ? '<div class="xs muted" style="padding:6px 0">' + (hits.length - 8) + ' autre(s) : précisez la saisie</div>' : '') + '</div>' +
+        '<div class="xs muted mt8">Ce n’est aucun de ceux-là ?</div>' + create + '</div>');
+}
 function oSell(o, loc) {
-  var f = UI.sell || (UI.sell = { pdv: null, lines: {}, price: {} });
+  var f = UI.sell || (UI.sell = { pdv: null, lines: {}, price: {} }); UI.sellOrg = o.id;
   var pdvs = S.pdvs.filter(function (p) { return p.org === o.id; });
   var L = Object.keys(f.lines).filter(function (k) { return f.lines[k] > 0; });
   var tot = L.reduce(function (a, k) { return a + f.lines[k] * (f.price[k] || P(k).pv); }, 0), cost = L.reduce(function (a, k) { return a + f.lines[k] * cessPrice(o.id, k); }, 0);
   var ctr = contractOf(o.id) || {}; var ind = ctr.indirect && o.partner ? L.reduce(function (a, k) { return a + f.lines[k]; }, 0) * ctr.indirect.rate : 0;
   var recent = S.sales.filter(function (s) { return s.seller === loc && (ROLE() !== 'cdi' || s.agent === S.session.cdi); }).sort(function (a, b) { return b.ts - a.ts; }).slice(0, 6);
   var showMoney = ROLE() !== 'cdi';
-  return (ROLE() !== 'cdi' ? orgOrders(o) : '') + '<div class="card"><b>Vente à un point de vente</b><label class="f" for="sellpdv">PDV</label><select id="sellpdv" class="inp" data-ch="sellpdv"><option value="">Choisir…</option>' + pdvs.map(function (p) { return '<option value="' + p.id + '" ' + (f.pdv === p.id ? 'selected' : '') + '>' + esc(p.name) + ' · ' + esc(p.commune) + '</option>'; }).join('') + '</select>' +
+  return (ROLE() !== 'cdi' ? orgOrders(o) : '') + '<div class="card"><b>Vente à un point de vente</b>' + sellPdvField(f, pdvs) +
     (f.pdv && pdv(f.pdv) ? '<div class="list mt8">' + PRODUCTS.map(function (x) { var av = Math.floor(avail(loc, x.sku) / x.upp), n = f.lines[x.sku] || 0; var blocked = x.alc && !pdv(f.pdv).alc;
       return '<div class="it" style="padding:7px 0"><div style="flex:1"><div class="t">' + x.short + '</div><div class="xs muted">' + (showMoney ? 'cession ' + fmtN(cessPrice(o.id, x.sku)) + ' · ' : '') + 'dispo ' + av + ' pk' + (blocked ? ' · <span style="color:#B83227">PDV sans licence alcool</span>' : '') + '</div>' +
         (n ? '<div class="row xs" style="gap:4px;margin-top:4px">Prix réel <input class="inp" style="width:78px;padding:4px 6px;font-size:12px" inputmode="numeric" id="pr_' + x.sku + '" aria-label="Prix réel ' + x.short + '" data-ch="sprice" data-x="' + x.sku + '" value="' + (f.price[x.sku] || x.pv) + '"> F/pk</div>' : '') + '</div>' +
@@ -1112,8 +1129,15 @@ var A = {
         .filter(function (x) { var near = x.d != null ? x.d < 150 : (x.p.commune || '').toLowerCase() === f.commune.toLowerCase(); return near && words.some(function (w) { return x.p.name.toLowerCase().indexOf(w) >= 0; }); });
       if (d.length) { f.dups = d.slice(0, 3).map(function (x) { return { id: x.p.id, name: x.p.name, code: x.p.code, commune: x.p.commune, d: x.d }; }); UI.np = f; sheet(newPdvSheet); return; } }
     var g2 = f.gps && !f.gps.err ? f.gps : {}; var payload = { name: f.name, type: f.type, classe: f.classe, city: f.city, commune: f.commune, tel: f.tel, org: f.org, alc: !!f.alc, lat: g2.lat, lng: g2.lng, acc: g2.acc };
-    return run('pdvCreate', payload).then(function (r) { if (r) UI.np = null; }); },
-  npforce: function () { UI.np.dups = null; return A.npgo(true); }, npuse: function () { UI.np = null; closeSheet(); toast('PDV existant conservé : pas de doublon créé'); },
+    if (f.sellOrg) { payload.org = f.sellOrg; payload.confirmNew = force === true; }
+    return run('pdvCreate', payload).then(function (r) { if (!r) return; if (f.sellOrg && r.id) { UI.sell = { pdv: r.id, lines: {}, price: {} }; UI.sellq = ''; } UI.np = null; }); },
+  npforce: function () { UI.np.dups = null; return A.npgo(true); },
+  npuse: function (x) { var f = UI.np || {}; UI.np = null; closeSheet();
+    if (f.sellOrg && pdv(x) && pdv(x).org === f.sellOrg) { UI.sell = { pdv: x, lines: {}, price: {} }; UI.sellq = ''; toast('PDV existant choisi pour la vente : pas de doublon créé'); }
+    else toast('PDV existant conservé : pas de doublon créé'); },
+  sellnewpdv: function () { var q = document.getElementById('sellq'); UI.np = { name: (UI.sellq || (q ? q.value : '')).trim(), sellOrg: UI.sellOrg }; sheet(newPdvSheet); },
+  sellpdvpick: function (x) { UI.sell = { pdv: x, lines: {}, price: {} }; UI.sellq = ''; },
+  sellpdvclear: function () { UI.sell = { pdv: null, lines: {}, price: {} }; UI.sellq = ''; setTimeout(function () { var q = document.getElementById('sellq'); if (q) q.focus(); }, 0); },
   sqty: function (x) { var p = x.split('|'); var L = UI.sell.lines; L[p[0]] = Math.max(0, (L[p[0]] || 0) + +p[1]); },
   sellgo: async function () { var f = UI.sell; var lines = Object.keys(f.lines).filter(function (k) { return f.lines[k] > 0; }).map(function (k) { return { sku: k, packs: f.lines[k], price: f.price[k] || P(k).pv }; });
     var r = await run('sale', { pdv: f.pdv, lines: lines, pay: val('s_pay'), encaisse: val('s_enc') }); if (r) UI.sell = { pdv: null, lines: {}, price: {} }; },
@@ -1155,7 +1179,6 @@ document.addEventListener('click', async function (e) {
 });
 document.addEventListener('change', function (e) {
   var el = e.target, k = el.dataset && el.dataset.ch; if (!k) return;
-  if (k === 'sellpdv') UI.sell = { pdv: el.value || null, lines: {}, price: {} };
   if (k === 'sprice') { var v = num(el.id); if (v > 0) UI.sell.price[el.dataset.x] = v; }
   if (k === 'vdepphoto' && el.files[0]) { readPhoto(el.files[0], 'Support installé · ' + pdv(UI.visit.pdv).name, function (d, h) { UI.visit.depPhoto = d; UI.visit.depHash = h; render(); }); return; }
   if (k === 'vmf') { UI.vmf = UI.vmf || {}; UI.vmf[el.dataset.x] = el.value; }
@@ -1176,8 +1199,14 @@ document.addEventListener('change', function (e) {
   if (k === 'srvrestore' && el.files[0]) { var fr2 = new FileReader(); fr2.onload = async function () { try { var j = JSON.parse(fr2.result); var r = await api('admin/restore', { data: j.state || j }); applyServer(r); UI.bak = null; render(); toast('Données restaurées (version ' + r.v + ')'); } catch (x) { toast(x.message || 'Fichier invalide'); } }; fr2.readAsText(el.files[0]); return; }
   if (MODE === 'local') saveLocal(); render();
 });
+/* clavier : Entrée dans la saisie du PDV choisit la première suggestion ; Entrée ou Espace sur une suggestion la choisit */
+document.addEventListener('keydown', function (e) {
+  if (e.key !== 'Enter' && e.key !== ' ') return; var t = e.target;
+  if (t.id === 'sellq' && e.key === 'Enter') { var first = document.querySelector('#sellq_h [data-a="sellpdvpick"]') || document.querySelector('#sellq_h [data-a="sellnewpdv"]'); if (first) { e.preventDefault(); first.click(); } return; }
+  if (t.getAttribute && t.getAttribute('role') === 'option' && t.dataset.a) { e.preventDefault(); t.click(); }
+});
 document.addEventListener('input', function (e) { var k = e.target.dataset && e.target.dataset.ch;
-  if (k === 'search' || k === 'logq' || k === 'vq') { UI[k === 'search' ? 'q' : k] = e.target.value; var id = e.target.id, pos = e.target.selectionStart; render(); var q = document.getElementById(id); if (q) { q.focus(); q.setSelectionRange(pos, pos); } } });
+  if (k === 'search' || k === 'logq' || k === 'vq' || k === 'sellq') { UI[k === 'search' ? 'q' : k] = e.target.value; var id = e.target.id, pos = e.target.selectionStart; render(); var q = document.getElementById(id); if (q) { q.focus(); q.setSelectionRange(pos, pos); } } });
 
 /* ============ Démarrage ============ */
 (async function boot() {

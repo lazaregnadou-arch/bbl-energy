@@ -1,25 +1,16 @@
 # Environnement de RECETTE BBL Energy — OFFRE GRATUITE Render (première phase de tests, sans frais)
-# Service SÉPARÉ de la production : autre nom, autre adresse, sa propre base PostgreSQL gratuite (bbl-db-recette).
-# Il ne peut pas lire ni écrire la base de production (autre base, autres identifiants, accès réseau privé uniquement).
+# Service SÉPARÉ de la production : autre nom, autre adresse, sa propre base PostgreSQL chez NEON (projet Neon « recette » distinct,
+# jamais une branche Neon de la production, qui en copierait les données réelles). Autres identifiants : aucun accès à la base de production.
 # Données EXCLUSIVEMENT fictives, créées automatiquement au premier démarrage sur une base vide.
 #
 # Limites de l'offre gratuite (voir docs/RECETTE.md, § B) :
-#  - la base PostgreSQL gratuite expire 30 jours après sa création (Render prévient puis la supprime) : la recréer pour une nouvelle campagne ;
-#    les données de recette survivent en revanche aux mises en veille, redémarrages et déploiements du service pendant ces 30 jours ;
+#  - base Neon gratuite : 0,5 Go, mise en veille après quelques minutes sans activité (réveil automatique), sans date d’expiration ;
 #  - mise en veille du service : la première ouverture après une pause prend environ une minute ; les rapports de 08h00 ne partent pas si le service dort ;
 #  - quota mensuel d'heures gratuites partagé par les services gratuits du compte.
 # Bandeau « RECETTE · TEMPORAIRE » affiché sur l'écran de connexion et en haut de l'application.
 #
-# Phase payante ultérieure (tests de sauvegardes) : « plan: starter » pour le service et « plan: basic-256mb » pour la base,
+# Phase payante ultérieure (tests de sauvegardes) : « plan: starter » pour le service,
 # avec le bloc « disk » (name: bbl-data-recette, mountPath: /var/data, sizeGB: 1) et DATA_DIR=/var/data.
-databases:
-  - name: bbl-db-recette
-    plan: free               # base PostgreSQL gratuite (1 Go, expire après 30 jours)
-    region: frankfurt
-    databaseName: bbl_recette
-    user: bbl_recette
-    ipAllowList: []          # aucune connexion depuis Internet : seul le service de recette y accède
-
 services:
   - type: web
     name: bbl-energy-recette
@@ -37,9 +28,7 @@ services:
       - key: NODE_NO_WARNINGS
         value: "1"
       - key: DATABASE_URL
-        fromDatabase:
-          name: bbl-db-recette
-          property: connectionString
+        sync: false          # SECRET : Neon › projet de RECETTE › Connect › adresse « Pooled connection »
       - key: APP_ENV
         value: recette       # obligatoire : active le bandeau RECETTE et autorise les données fictives
       - key: AUTO_INIT_DEMO
