@@ -1,0 +1,21 @@
+{
+  "name": "bbl-energy-backend",
+  "version": "7.1.0",
+  "description": "BBL Energy — backend : API, droits, PostgreSQL, synchronisation par différences, rapports",
+  "private": true,
+  "license": "UNLICENSED",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "init:demo": "node src/server.js --init --demo",
+    "init:prod": "node src/server.js --init",
+    "migrer:sqlite": "node src/migrer_sqlite.js",
+    "test": "node --test \"tests/*.test.js\""
+  },
+  "dependencies": {
+    "pg": "8.23.1"
+  }
+}

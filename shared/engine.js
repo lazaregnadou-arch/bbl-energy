@@ -63,7 +63,7 @@ var packs = function (units, sku) { var u = P(sku).upp; var k = Math.floor(units
 var S = null;             // état métier
 var ACTOR = null;         // acteur de l'opération en cours {role, ref, name}
 var SEEDING = false;      // génération de données de démonstration (pas de notification / journal)
-var TXHOOK = null;        // serveur : { savepoint(), rollbackTo(sp) } du suivi des modifications (server/tracker.js)
+var TXHOOK = null;        // serveur : { savepoint(), rollbackTo(sp) } du suivi des modifications (backend/src/tracker.js)
 function setTxHook(h) { TXHOOK = h || null; }
 function bindState(st) { S = st; PRODUCTS = (S && S.products && S.products.length) ? S.products : clone(DEFAULT_PRODUCTS); return S; }
 

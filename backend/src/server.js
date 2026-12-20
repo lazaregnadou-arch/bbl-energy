@@ -1,40 +1,40 @@
 #!/usr/bin/env node
 /* ============ BBL ENERGY — SERVEUR (v7.1, PostgreSQL) ============
    Node.js ≥ 22.13 · une seule dépendance : le pilote PostgreSQL « pg ».
-   - Base de données centralisée PostgreSQL (voir server/db.js) : chaque vente, mouvement, versement, commission,
+   - Base de données centralisée PostgreSQL (voir backend/src/db.js) : chaque vente, mouvement, versement, commission,
      ligne du grand livre… est une ligne ; seules les lignes modifiées par une opération sont écrites.
    - Authentification par identifiant / mot de passe (scrypt), sessions par cookie HttpOnly.
-   - Toutes les opérations métier sont exécutées ICI par le moteur partagé (app/engine.js) :
+   - Toutes les opérations métier sont exécutées ICI par le moteur partagé (shared/engine.js) :
      droits par profil, contrôles de stock, calculs. Le navigateur n'envoie que des intentions.
    - Exécution atomique sans copie de l'état : le moteur travaille sur un proxy qui trace les changements
-     (server/tracker.js) ; en cas d'erreur tout est annulé en mémoire et rien n'est écrit.
-   - Navigateurs synchronisés par différences (server/sync.js) : seules les lignes modifiées depuis leur version.
+     (backend/src/tracker.js) ; en cas d'erreur tout est annulé en mémoire et rien n'est écrit.
+   - Navigateurs synchronisés par différences (backend/src/sync.js) : seules les lignes modifiées depuis leur version.
    - Chaque opération est journalisée (compte, IP, date, résultat) ; points de restauration et sauvegardes compressées.
 
-   Commandes :
-     node server/server.js --init [--demo] [--admin <identifiant>] [--force]   création de la base
-     node server/server.js                                                     démarrage
-     node server/server.js --reset-password <identifiant>                      nouveau mot de passe provisoire
-     node server/server.js --restaurer-complet <fichier.json.gz> [--force]     restauration d'une copie intégrale
-   Variables d'environnement : DATABASE_URL (postgres://postgres@localhost:5432/bbl), DB_SCHEMA, PGSSL (1 = TLS),
-     PORT (8080), HOST (0.0.0.0), DATA_DIR (./data : sauvegardes et identifiants initiaux), SESSION_HOURS (12),
+   Commandes (depuis le dossier backend/, ou « npm run … » depuis la racine) :
+     node src/server.js --init [--demo] [--admin <identifiant>] [--force]   création de la base
+     node src/server.js                                                        démarrage
+     node src/server.js --reset-password <identifiant>                      nouveau mot de passe provisoire
+     node src/server.js --restaurer-complet <fichier.json.gz> [--force]     restauration d'une copie intégrale
+   Configuration : fichier backend/.env (modèle backend/.env.exemple, voir src/config.js) ou variables d'environnement : DATABASE_URL (postgres://postgres@localhost:5432/bbl), DB_SCHEMA, PGSSL (1 = TLS),
+     PORT (8080), HOST (0.0.0.0), DATA_DIR (backend/data : sauvegardes et identifiants initiaux), FRONTEND_DIST (../frontend/dist), SESSION_HOURS (12),
      BACKUP_HOURS (6), BACKUP_KEEP (30), TRUST_PROXY (1 si derrière un proxy HTTPS), FORCE_SECURE_COOKIE (1)
 */
 'use strict';
+const CFG = require('./config.js'); // fichier .env chargé AVANT toute lecture de process.env
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const { promisify } = require('node:util');
-const E = require('../app/engine.js');
+const E = require('../../shared/engine.js');
 const RPT = require('./reports.js');
 const { createDb } = require('./db.js');
 const { createStore } = require('./tracker.js');
 const { createSync } = require('./sync.js');
 
-const ROOT = path.resolve(__dirname, '..');
-const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(ROOT, 'data'));
+const DATA_DIR = path.resolve(CFG.BACKEND_DIR, process.env.DATA_DIR || 'data'); // chemin relatif : par rapport au dossier backend/
 const DATABASE_URL = process.env.DATABASE_URL || 'postgres://postgres@localhost:5432/bbl';
 const PORT = +process.env.PORT || 8080, HOST = process.env.HOST || '0.0.0.0';
 const SESSION_MS = (+process.env.SESSION_HOURS || 12) * 3600e3;
@@ -326,21 +326,21 @@ async function storePhoto(dataUrl, user) {
 }
 
 /* ---------- HTTP ---------- */
-const DIST = path.join(ROOT, 'dist', 'BBL_Energy.html');
-let PAGE = null, PAGE_GZ = null;
+/* Interface : fichiers produits par le frontend (frontend/build.js) dans FRONTEND_DIST. Le backend les sert tels quels,
+   sans rien générer lui-même ; seuls les fichiers de cette liste sont servis. */
+const DIST = CFG.FRONTEND_DIST;
+const ASSETS = { '/': ['BBL_Energy.html', 'text/html; charset=utf-8', 'no-cache'], '/sw.js': ['sw.js', 'application/javascript; charset=utf-8', 'no-cache'],
+  '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json; charset=utf-8', 'public, max-age=86400'] };
+['icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png'].forEach(f => { ASSETS['/' + f] = [f, 'image/png', 'public, max-age=86400']; });
+ASSETS['/index.html'] = ASSETS['/'];
+const FILES = new Map(); // nom de fichier → { body, gz }
+function readAssets() { for (const [f] of Object.values(ASSETS)) { try { const body = fs.readFileSync(path.join(DIST, f)); FILES.set(f, { body, gz: /\.(html|js|webmanifest)$/.test(f) ? zlib.gzipSync(body) : null }); } catch (e) { FILES.delete(f); } } }
 function loadPage() {
-  if (!fs.existsSync(DIST)) { try { require(path.join(ROOT, 'build.js')); } catch (e) { console.error('dist/BBL_Energy.html absent : lancez « node build.js »'); process.exit(1); } }
-  PAGE = fs.readFileSync(DIST); PAGE_GZ = zlib.gzipSync(PAGE);
-  fs.watchFile(DIST, { interval: 5000 }, () => { try { PAGE = fs.readFileSync(DIST); PAGE_GZ = zlib.gzipSync(PAGE); log('Interface rechargée'); } catch (e) { } });
+  const page = path.join(DIST, 'BBL_Energy.html');
+  if (!fs.existsSync(page)) { try { require(path.join(CFG.ROOT, 'frontend', 'build.js')); } catch (e) { console.error('Interface absente (' + page + ') : lancez « npm run build » à la racine du projet.'); process.exit(1); } }
+  readAssets();
+  fs.watchFile(page, { interval: 5000 }, () => { readAssets(); log('Interface rechargée'); });
 }
-const SW = `const C='bbl-v7';self.addEventListener('install',e=>{e.waitUntil(caches.open(C).then(c=>c.add('./')));self.skipWaiting();});
-self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));
-self.addEventListener('fetch',e=>{const u=new URL(e.request.url);if(e.request.method!=='GET'||u.pathname.indexOf('/api/')>=0)return;
-e.respondWith(fetch(e.request).then(r=>{if(r.ok&&(u.pathname==='/'||u.pathname.endsWith('/index.html'))){const k=r.clone();caches.open(C).then(c=>c.put('./',k));}return r;}).catch(()=>caches.match('./')));});`;
-const PWA = {};
-['icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png'].forEach(f => { try { PWA['/' + f] = { body: fs.readFileSync(path.join(ROOT, 'app', 'pwa', f)), type: 'image/png' }; } catch (e) { } });
-PWA['/manifest.webmanifest'] = { type: 'application/manifest+json; charset=utf-8', body: JSON.stringify({ name: 'BBL Energy — Application commerciale', short_name: 'BBL Energy', description: 'Stocks, ventes, encaissements, commissions et suivi terrain', lang: 'fr', id: './', start_url: './', scope: './', display: 'standalone', orientation: 'any', background_color: '#1D1D22', theme_color: '#1D1D22',
-  icons: [{ src: 'icon-192.png', sizes: '192x192', type: 'image/png' }, { src: 'icon-512.png', sizes: '512x512', type: 'image/png' }, { src: 'icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }] }) };
 const SEC = { 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin', 'Permissions-Policy': 'geolocation=(self), camera=(self), microphone=()',
   'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" };
 function send(req, res, code, body, type, extra) {
@@ -715,11 +715,11 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x'); p = url.pathname;
     if (p.startsWith('/api/')) return await api(req, res, p.slice(5), url);
     if (req.method !== 'GET' && req.method !== 'HEAD') return err(req, res, 405, 'Méthode non autorisée.');
-    if (p === '/' || p === '/index.html') { const gz = /gzip/.test(req.headers['accept-encoding'] || ''); const h = Object.assign({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }, SEC, gz ? { 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' } : {});
-      const b = gz ? PAGE_GZ : PAGE; h['Content-Length'] = b.length; res.writeHead(200, h); return res.end(req.method === 'HEAD' ? undefined : b); }
-    if (PWA[p]) return send(req, res, 200, PWA[p].body, PWA[p].type, { 'Cache-Control': 'public, max-age=86400' });
-    if (p === '/sw.js') return send(req, res, 200, SW, 'application/javascript; charset=utf-8', { 'Cache-Control': 'no-cache' });
-    return err(req, res, 404, 'Page introuvable.');
+    const a = ASSETS[p], f = a && FILES.get(a[0]);
+    if (!f) return err(req, res, 404, 'Page introuvable.');
+    const gz = f.gz && /gzip/.test(req.headers['accept-encoding'] || ''); const b = gz ? f.gz : f.body;
+    const h = Object.assign({ 'Content-Type': a[1], 'Cache-Control': a[2], 'Content-Length': b.length }, SEC, gz ? { 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' } : {});
+    res.writeHead(200, h); return res.end(req.method === 'HEAD' ? undefined : b);
   } catch (e) { if (res.headersSent) { res.destroy(); return; } if (e.biz) return err(req, res, 400, e.message); log('ERREUR', p, e.stack); return err(req, res, 500, 'Erreur technique.'); }
 });
 server.on('error', e => {
@@ -741,14 +741,14 @@ async function main() {
     const file = opt('--restaurer-complet'); if (!file || !fs.existsSync(file)) { console.error('Fichier introuvable : ' + file); process.exit(1); }
     if (await db.one('SELECT 1 FROM bbl_meta WHERE id=1') && !flag('--force')) { console.error('La base contient des données. Ajoutez --force pour les REMPLACER par la copie ' + path.basename(file) + ' (une copie intégrale de la base actuelle est d’abord écrite dans ' + BK_DIR + ').'); process.exit(1); }
     if (await db.one('SELECT 1 FROM bbl_meta WHERE id=1')) console.log('Copie intégrale de la base actuelle : ' + path.join(BK_DIR, await dbBackup('avant-restauration-complete')));
-    await db.importAll(JSON.parse((await gunzip(fs.readFileSync(file))).toString('utf8'))); console.log('Base restaurée depuis ' + file + '. Démarrez le serveur :  node server/server.js'); await db.close(); process.exit(0);
+    await db.importAll(JSON.parse((await gunzip(fs.readFileSync(file))).toString('utf8'))); console.log('Base restaurée depuis ' + file + '. Démarrez le serveur :  npm start'); await db.close(); process.exit(0);
   }
   const isNew = !(await db.one('SELECT 1 FROM bbl_meta WHERE id=1'));
   const AUTO_INIT = isNew && !flag('--init') && (flag('--auto-init') || process.env.AUTO_INIT === '1');
   /* Premier démarrage automatique (hébergeur) : mot de passe administrateur OBLIGATOIRE, vérifié AVANT de créer les données,
      pour qu'aucun mot de passe provisoire n'apparaisse jamais dans les journaux de l'hébergeur. */
   if (AUTO_INIT && String(process.env.ADMIN_PASSWORD || '').length < 10) { console.error('Premier démarrage refusé : définissez la variable ADMIN_PASSWORD (10 caractères minimum) chez l’hébergeur, puis redéployez. Aucune donnée n’a été créée.'); process.exit(1); }
-  if (isNew && !flag('--init') && !AUTO_INIT) { console.error('Base vide. Initialisez-la d’abord :  node server/server.js --init  (ajoutez --demo pour un jeu de données de démonstration)'); process.exit(1); }
+  if (isNew && !flag('--init') && !AUTO_INIT) { console.error('Base vide. Initialisez-la d’abord :  npm run init:prod  (ou npm run init:demo pour un jeu de données de démonstration)'); process.exit(1); }
   if (!isNew && flag('--init') && !flag('--force')) { console.error('Une base existe déjà (' + safeDb(DATABASE_URL) + '). Ajoutez --force pour la RECRÉER (une sauvegarde complète est d’abord écrite dans ' + BK_DIR + ').'); process.exit(1); }
   fs.mkdirSync(DATA_DIR, { recursive: true });
 
@@ -768,7 +768,7 @@ async function main() {
     const txt = 'BBL ENERGY — IDENTIFIANTS INITIAUX (' + new Date().toLocaleString('fr-FR') + ')\n' + (demo ? 'ENVIRONNEMENT DE DÉMONSTRATION — données fictives\n' : 'ENVIRONNEMENT DE PRODUCTION\n') +
       'Chaque mot de passe est provisoire et devra être changé à la première connexion.\nSupprimez ce fichier après distribution des accès.\n\n' + lines.map(l => `${l[2].padEnd(13)} ${l[0].padEnd(16)} ${l[1]}   (${l[4]})`).join('\n') + '\n';
     fs.writeFileSync(path.join(DATA_DIR, 'IDENTIFIANTS_INITIAUX.txt'), txt, { mode: 0o600 });
-    console.log('\n' + txt + '\nFichier : ' + path.join(DATA_DIR, 'IDENTIFIANTS_INITIAUX.txt') + '\nDémarrez ensuite le serveur :  node server/server.js\n');
+    console.log('\n' + txt + '\nFichier : ' + path.join(DATA_DIR, 'IDENTIFIANTS_INITIAUX.txt') + '\nDémarrez ensuite le serveur :  npm start\n');
     await db.close(); process.exit(0);
   }
   /* Premier démarrage d'un hébergement : base de PRODUCTION vide + compte manager.
@@ -809,7 +809,7 @@ async function main() {
 
   server.listen(PORT, HOST, () => {
     startupBackup();
-    log(`BBL Energy — serveur démarré sur http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT} · base ${safeDb(DATABASE_URL)}${process.env.DB_SCHEMA ? ' (schéma ' + process.env.DB_SCHEMA + ')' : ''} · version des données ${VERSION}${STATE.demo ? ' · DONNÉES DE DÉMONSTRATION' : ''} · environnement ${APP_ENV.toUpperCase()}`);
+    log(`BBL Energy — serveur démarré sur http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT} · base ${safeDb(DATABASE_URL)}${process.env.DB_SCHEMA ? ' (schéma ' + process.env.DB_SCHEMA + ')' : ''}${CFG.envFile ? ' · configuration ' + path.basename(CFG.envFile) : ''} · version des données ${VERSION}${STATE.demo ? ' · DONNÉES DE DÉMONSTRATION' : ''} · environnement ${APP_ENV.toUpperCase()}`);
   });
   let stopping = false;
   const stop = async () => { if (stopping) return; stopping = true; log('Arrêt du serveur…'); server.close();

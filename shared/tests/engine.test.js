@@ -2,7 +2,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const E = require('../app/engine.js');
+const E = require('../../shared/engine.js');
 const MGR = { role: 'manager', ref: 'mgr1' };
 const fresh = () => { const st = E.seed(); E.bindState(st); return st; };
 const run = (c, p, a) => E.runCommand(c, p, a);

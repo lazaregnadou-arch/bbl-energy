@@ -50,8 +50,8 @@ Conseil : faites chaque scénario de test **d’une traite** (sans pause de plus
 | Region | Frankfurt |
 | Branch | `recette` |
 | Runtime | Node |
-| Build Command | `npm ci --omit=dev && node build.js` |
-| Start Command | `node server/server.js --auto-init` |
+| Build Command | `npm ci --omit=dev && npm run build` |
+| Start Command | `node backend/src/server.js --auto-init` |
 | Instance Type | **Free** |
 | Health Check Path | `/api/health` (section *Advanced*) |
 | Auto-Deploy | On Commit |

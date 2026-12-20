@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const { spawn, execFileSync, spawnSync } = require('node:child_process');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const PG = require('./_pg.js');
-const ROOT = path.resolve(__dirname, '..');
+const ROOT = path.resolve(__dirname, '..', '..'); // racine du projet
 const UNIT = 40, IPD = 60; // délais réduits pour le test (1 s et 3 s en production)
 const TUNING = { LOGIN_DELAY_UNIT_MS: String(UNIT), LOGIN_IP_DELAY_MS: String(IPD), LOGIN_DELAY_MAX_MS: '600', LOGIN_IP_QUEUE: '4', LOGIN_ACCT_QUEUE: '6' };
 const VERIFIED = { TRUST_PROXY: '1', TRUSTED_PROXY_HOPS: '1' }; // configuration vérifiée : le proxy de confiance ajoute l'adresse du client à droite
@@ -20,10 +20,10 @@ async function boot(extra, accounts) {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'bbl-sec-')); const port = 20000 + Math.floor(Math.random() * 3000);
   const schema = PG.newSchema('sec'); const env = Object.assign({}, process.env, { DATA_DIR: data, PORT: String(port), HOST: '127.0.0.1', NODE_NO_WARNINGS: '1', REPORTS_DISABLED: '1' }, PG.pgEnv(schema), TUNING, extra || {}); delete env.RENDER;
   for (const k of ['TRUST_PROXY', 'TRUSTED_PROXY_HOPS', 'CLIENT_IP_HEADER']) if (!(extra && extra[k])) delete env[k];
-  execFileSync(process.execPath, [path.join(ROOT, 'server/server.js'), '--init', '--demo'], { env, stdio: 'pipe' });
+  execFileSync(process.execPath, [path.join(ROOT, 'backend/src/server.js'), '--init', '--demo'], { env, stdio: 'pipe' });
   const creds = {}; fs.readFileSync(path.join(data, 'IDENTIFIANTS_INITIAUX.txt'), 'utf8').split('\n').forEach(l => { const m = /^(\w+)\s+(\S+)\s+(\S+-\S+-\S+)/.exec(l); if (m) creds[m[2]] = m[3]; });
   const S = { data, env, schema, base: 'http://127.0.0.1:' + port + '/api/', out: '' };
-  S.start = async () => { S.proc = spawn(process.execPath, [path.join(ROOT, 'server/server.js')], { env, stdio: ['ignore', 'pipe', 'pipe'] }); S.proc.stdout.on('data', d => S.out += d); S.proc.stderr.on('data', d => S.out += d);
+  S.start = async () => { S.proc = spawn(process.execPath, [path.join(ROOT, 'backend/src/server.js')], { env, stdio: ['ignore', 'pipe', 'pipe'] }); S.proc.stdout.on('data', d => S.out += d); S.proc.stderr.on('data', d => S.out += d);
     for (let i = 0; i < 80; i++) { try { if ((await fetch(S.base + 'health')).ok) return; } catch (e) { } await sleep(150); } throw new Error('serveur non démarré'); };
   S.stop = () => new Promise(ok => { if (!S.proc || S.proc.exitCode !== null) return ok(); S.proc.once('exit', ok); S.proc.kill(); });
   S.drop = async () => { await S.stop(); PG.dropSchema(schema); };
@@ -199,8 +199,8 @@ test('configuration invalide : le serveur refuse de démarrer plutôt que d’in
   for (const bad of [{ TRUST_PROXY: '1', CLIENT_IP_HEADER: 'x-forwarded-for' }, { TRUST_PROXY: '1', TRUSTED_PROXY_HOPS: 'abc' }, { TRUST_PROXY: '1', TRUSTED_PROXY_HOPS: '9' },
     { TRUST_PROXY: '1', CLIENT_IP_HEADER: 'cf-connecting-ip', TRUSTED_PROXY_HOPS: '1' } /* R5 : deux sources à la fois */]) {
     const data = fs.mkdtempSync(path.join(os.tmpdir(), 'bbl-bad-')); const schema = PG.newSchema('bad'); const env = Object.assign({}, process.env, { DATA_DIR: data, PORT: '1', NODE_NO_WARNINGS: '1', REPORTS_DISABLED: '1' }, PG.pgEnv(schema), bad); delete env.RENDER;
-    execFileSync(process.execPath, [path.join(ROOT, 'server/server.js'), '--init'], { env: Object.assign({}, env, { CLIENT_IP_HEADER: '', TRUSTED_PROXY_HOPS: '' }), stdio: 'pipe' });
-    const r = spawnSync(process.execPath, [path.join(ROOT, 'server/server.js')], { env, encoding: 'utf8', timeout: 15000 }); PG.dropSchema(schema);
+    execFileSync(process.execPath, [path.join(ROOT, 'backend/src/server.js'), '--init'], { env: Object.assign({}, env, { CLIENT_IP_HEADER: '', TRUSTED_PROXY_HOPS: '' }), stdio: 'pipe' });
+    const r = spawnSync(process.execPath, [path.join(ROOT, 'backend/src/server.js')], { env, encoding: 'utf8', timeout: 15000 }); PG.dropSchema(schema);
     assert.equal(r.status, 1, JSON.stringify(bad)); assert.match(r.stderr, /CLIENT_IP_HEADER non pris en charge|TRUSTED_PROXY_HOPS doit être un entier|définis ensemble : choisissez une seule source/); }
 });
 

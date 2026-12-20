@@ -1,5 +1,5 @@
 /* ============ BBL ENERGY — SUIVI DES MODIFICATIONS DE L'ÉTAT MÉTIER (v7.1) ============
-   Le moteur (app/engine.js) modifie l'état en mémoire. Au lieu de copier tout l'état avant chaque
+   Le moteur (shared/engine.js) modifie l'état en mémoire. Au lieu de copier tout l'état avant chaque
    opération (coûteux quand les données grossissent), le serveur fait travailler le moteur sur un
    « proxy » qui :
      - note, au premier changement de chaque objet, sa valeur d'origine (journal d'annulation) ;

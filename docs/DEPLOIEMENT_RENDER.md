@@ -7,8 +7,9 @@ La recette (environnement d’essai séparé) est décrite dans `docs/RECETTE.md
 
 ## 1. Principes
 
-- L’application est **un seul service web** Node.js 24, sans bibliothèque externe (aucun `npm install`).
-- Depuis la v7.1, la base **PostgreSQL** (service Render « PostgreSQL », variable `DATABASE_URL` = *Internal Database URL*) contient tout : comptes, ventes, stocks, visites, **photos et preuves**, rapports IA, journal. `DATA_DIR` ne reçoit plus que les sauvegardes. Reprise d’une base SQLite existante : `node server/migrer_sqlite.js /var/data/bbl.db` depuis l’onglet **Shell** du service, une fois `DATABASE_URL` renseignée (`docs/INSTALLATION.md`).
+- L’application est **un seul service web** Node.js 24 : le backend (`backend/`) sert l’interface construite par le frontend (`frontend/dist`). Une seule dépendance, le pilote PostgreSQL `pg`.
+- ⚠️ **Depuis la séparation backend / frontend, les commandes du service changent** : *Build Command* `npm ci --omit=dev && npm run build`, *Start Command* `node backend/src/server.js --auto-init`. À modifier dans **Settings** du service (production et recette, créés à la main) **avant** de déployer cette version, sinon le déploiement échoue.
+- Depuis la v7.1, la base **PostgreSQL** (service Render « PostgreSQL », variable `DATABASE_URL` = *Internal Database URL*) contient tout : comptes, ventes, stocks, visites, **photos et preuves**, rapports IA, journal. `DATA_DIR` ne reçoit plus que les sauvegardes. Reprise d’une base SQLite existante : `npm run migrer:sqlite -- /var/data/bbl.db` depuis l’onglet **Shell** du service, une fois `DATABASE_URL` renseignée (`docs/INSTALLATION.md`).
 - Sur Render, `DATA_DIR` doit être un **disque persistant** monté sur `/var/data` (sauvegardes). Sans `DATABASE_URL` ou sans disque, le démarrage est refusé.
 - **Garde-fou** : sur Render, la production **refuse de démarrer** si `DATA_DIR` n’est pas défini. Elle affiche alors dans les journaux « Démarrage refusé : stockage non persistant ».
 - **Mot de passe administrateur obligatoire** : au tout premier démarrage sur un disque vide, `ADMIN_PASSWORD` (10 caractères minimum) doit être défini. Sinon le démarrage est refusé et aucune base n’est créée. Aucun mot de passe n’est jamais écrit dans les journaux.
@@ -26,7 +27,7 @@ La recette (environnement d’essai séparé) est décrite dans `docs/RECETTE.md
 | `DATA_DIR` | **absent** | `/var/data` | 🔐 à ajouter (§ 3, étape 4) |
 | Déploiement automatique | **On Commit** | **Off** | 🔐 à désactiver **en premier** (§ 3, étape 1) |
 | Branche | `main` | `main` | ✅ |
-| Build / Start / Health | `node build.js` · `node server/server.js --auto-init` · `/api/health` | identiques | ✅ |
+| Build / Start / Health | `npm ci --omit=dev && npm run build` · `node backend/src/server.js --auto-init` · `/api/health` | à mettre à jour (v7.1) | 🔐 |
 | Région | Frankfurt | Frankfurt | ✅ |
 | Variables présentes | `ADMIN_LOGIN`, `ADMIN_PASSWORD`, `FORCE_SECURE_COOKIE`, `NODE_NO_WARNINGS`, `NODE_VERSION`, `TRUST_PROXY` | + `DATA_DIR`, `BACKUP_KEEP`, `DB_BACKUP_KEEP` | 🔐 § 3, étape 4 |
 | Version en ligne | `cf50b67` (V7 du 26/11) | V7.0 détaillée | après la recette (§ 4) |
@@ -88,7 +89,7 @@ Publication et déploiement :
 | Sauvegarde avant migration | `/var/data/backups/…-avant-migration-schema72.json.gz` | testée automatiquement |
 | Sessions de connexion | dans la base | un redémarrage ne déconnecte personne |
 
-Aucune écriture n’a lieu hors de `DATA_DIR`, sauf la page générée par `node build.js`, reconstruite à chaque déploiement.
+Aucune écriture n’a lieu hors de `DATA_DIR`, sauf l’interface construite par `npm run build` (`frontend/dist`), reconstruite à chaque déploiement.
 Ces sauvegardes sont sur le **même disque** que la base : organisez en plus une copie hors site (`docs/SAUVEGARDE_RESTAURATION.md`, § 3).
 
 ## 7. Publier sur GitHub — uniquement sur autorisation explicite
@@ -124,11 +125,11 @@ Par défaut, les rapports sont rédigés automatiquement à partir des chiffres 
 Avec Node.js 24 (<https://nodejs.org>), dans le dossier du projet :
 
 ```powershell
-node server/server.js --init --demo
+npm run init:demo
 ```
 
 ```powershell
-node server/server.js
+npm start
 ```
 
 Ouvrir <http://localhost:8080> ; identifiants de démonstration dans `data\IDENTIFIANTS_INITIAUX.txt` (à supprimer ensuite). Tests :

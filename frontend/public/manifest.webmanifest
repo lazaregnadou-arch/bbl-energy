@@ -1,0 +1,18 @@
+{
+  "name": "BBL Energy — Application commerciale",
+  "short_name": "BBL Energy",
+  "description": "Stocks, ventes, encaissements, commissions et suivi terrain",
+  "lang": "fr",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#1D1D22",
+  "theme_color": "#1D1D22",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

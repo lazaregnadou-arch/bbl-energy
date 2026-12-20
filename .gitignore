@@ -7,13 +7,14 @@ data/
 IDENTIFIANTS_INITIAUX.txt
 *.bak
 
-# Fichier généré par build.js
+# Fichiers générés (frontend/build.js) et dépendances
 dist/
 node_modules/
 
-# Secrets et configuration locale
+# Secrets et configuration locale : seul le modèle backend/.env.exemple est publié
 .env
 .env.*
+!.env.exemple
 .claude/
 config_bdd.bat
 

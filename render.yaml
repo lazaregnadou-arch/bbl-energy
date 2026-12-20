@@ -23,8 +23,8 @@ services:
     branch: main
     autoDeployTrigger: "off"   # production : déploiement MANUEL uniquement, après validation de la recette
     region: frankfurt
-    buildCommand: npm ci --omit=dev && node build.js
-    startCommand: node server/server.js --auto-init
+    buildCommand: npm ci --omit=dev && npm run build   # installe le backend, construit le frontend (frontend/dist)
+    startCommand: node backend/src/server.js --auto-init
     healthCheckPath: /api/health
     disk:
       name: bbl-data

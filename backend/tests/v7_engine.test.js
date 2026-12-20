@@ -3,8 +3,8 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const E = require('../app/engine.js');
-const RPT = require('../server/reports.js');
+const E = require('../../shared/engine.js');
+const RPT = require('../src/reports.js');
 const DAY = 864e5;
 
 const M = { role: 'manager', ref: 'mgr1' }, DG = { role: 'dg', ref: 'dg1' }, DAF = { role: 'daf', ref: 'daf1' }, R = { role: 'rcom', ref: 'rcom1' };

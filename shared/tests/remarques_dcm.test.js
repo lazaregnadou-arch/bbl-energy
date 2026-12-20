@@ -4,7 +4,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const E = require('../app/engine.js');
+const E = require('../../shared/engine.js');
 const DAY = 864e5;
 const M = { role: 'manager', ref: 'mgr1' }, C1 = { role: 'commercial', ref: 'com1' }, C2 = { role: 'commercial', ref: 'com2' }, C3 = { role: 'commercial', ref: 'com3' };
 let S;

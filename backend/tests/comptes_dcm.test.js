@@ -5,7 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { spawn, execFileSync } = require('node:child_process');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
-const ROOT = path.resolve(__dirname, '..');
+const ROOT = path.resolve(__dirname, '..', '..'); // racine du projet
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'bbl-comptes-')); const PORT = 21000 + Math.floor(Math.random() * 800); const BASE = 'http://127.0.0.1:' + PORT + '/api/';
 let srv, CREDS = {}; const PG = require('./_pg.js'); const SCH = PG.newSchema('comptes');
 class Client {
@@ -19,9 +19,9 @@ const as = (l, pw) => new Client().login(l, pw);
 const adm = (c, body) => c.req('admin/users', body);
 test.before(async () => {
   const env = Object.assign({}, process.env, { DATA_DIR: DATA, PORT: String(PORT), HOST: '127.0.0.1', NODE_NO_WARNINGS: '1', REPORTS_DISABLED: '1', REPORT_TEST_CLOCK: '1' }, PG.pgEnv(SCH));
-  execFileSync(process.execPath, [path.join(ROOT, 'server/server.js'), '--init', '--demo'], { env, stdio: 'pipe' });
+  execFileSync(process.execPath, [path.join(ROOT, 'backend/src/server.js'), '--init', '--demo'], { env, stdio: 'pipe' });
   fs.readFileSync(path.join(DATA, 'IDENTIFIANTS_INITIAUX.txt'), 'utf8').split('\n').forEach(l => { const m = /^(\w+)\s+(\S+)\s+(\S+-\S+-\S+)/.exec(l); if (m) CREDS[m[2]] = { role: m[1], pw: m[3] }; });
-  srv = spawn(process.execPath, [path.join(ROOT, 'server/server.js')], { env, stdio: 'pipe' });
+  srv = spawn(process.execPath, [path.join(ROOT, 'backend/src/server.js')], { env, stdio: 'pipe' });
   for (let i = 0; i < 80; i++) { try { if ((await fetch(BASE + 'health')).ok) return; } catch (e) { } await new Promise(r => setTimeout(r, 150)); } throw new Error('serveur non démarré');
 });
 test.after(async () => { srv && srv.kill(); await new Promise(r => setTimeout(r, 500)); PG.dropSchema(SCH); try { fs.rmSync(DATA, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch (e) { /* Windows : base encore verrouillée, dossier temporaire laissé */ } });

@@ -2,9 +2,13 @@
    sqlite(schema) imite l'interface synchrone de node:sqlite (prepare(sql).get(...) / .all(...), paramètres « ? »)
    pour que les vérifications directes en base des tests restent lisibles ; chaque requête s'exécute dans un petit processus. */
 'use strict';
+// les serveurs lancés par les tests n'utilisent jamais le fichier backend/.env du poste : chaque test fixe lui-même sa configuration
+process.env.ENV_FILE = 'aucun';
 const { execFileSync } = require('node:child_process');
 const path = require('node:path');
-const ROOT = path.resolve(__dirname, '..');
+const ROOT = path.resolve(__dirname, '..', '..'); // racine du projet
+// seule TEST_DATABASE_URL peut venir du fichier backend/.env (base de test du poste)
+if (!process.env.TEST_DATABASE_URL) { try { const v = require('node:util').parseEnv(require('node:fs').readFileSync(path.join(__dirname, '..', '.env'), 'utf8')).TEST_DATABASE_URL; if (v) process.env.TEST_DATABASE_URL = v; } catch (e) { /* pas de fichier .env */ } }
 const DATABASE_URL = process.env.TEST_DATABASE_URL || 'postgres://postgres@localhost:5432/bbl_test';
 const newSchema = tag => 'test_' + (tag ? tag + '_' : '') + process.pid + '_' + Math.floor(Math.random() * 1e6);
 const pgEnv = schema => ({ DATABASE_URL, DB_SCHEMA: schema });

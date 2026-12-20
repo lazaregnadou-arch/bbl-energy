@@ -2,7 +2,7 @@
    Deux modes de fonctionnement, détectés automatiquement :
    - MODE LOCAL  : fichier ouvert directement (démo / poste unique). Données dans le navigateur de CET appareil.
                    Le changement de profil est une démonstration : ce n'est PAS une sécurité.
-   - MODE SERVEUR: application servie par le serveur BBL (server/server.js). Connexion par identifiant et mot de passe,
+   - MODE SERVEUR: application servie par le backend BBL (backend/src/server.js). Connexion par identifiant et mot de passe,
                    droits appliqués par le serveur, base de données centralisée, synchronisation entre appareils.
 */
 'use strict';

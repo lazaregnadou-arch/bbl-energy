@@ -1,0 +1,13 @@
+{
+  "name": "bbl-energy-frontend",
+  "version": "7.1.0",
+  "description": "BBL Energy — frontend : interface (page unique hors connexion, PWA), construite dans dist/",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "build": "node build.js"
+  }
+}

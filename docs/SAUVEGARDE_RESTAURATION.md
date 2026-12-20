@@ -29,13 +29,13 @@ Une fois par semaine au minimum : télécharger la copie intégrale (§ 2) et la
 **b) Restauration intégrale (base perdue ou corrompue)** — avec une copie `bbl-complet-….json.gz` (v7.1, PostgreSQL) :
 1. 🔐 Render → arrêter le service web (*Suspend*) ou, sur un ordinateur, arrêter le serveur : aucune écriture pendant la restauration.
 2. Depuis un ordinateur qui a le dépôt et Node.js : renseigner `DATABASE_URL` avec l’*External Database URL* de la base (Render → base → *Connections*, accès temporairement autorisé à votre adresse) et `PGSSL=1`, puis :
-   `node server/server.js --restaurer-complet bbl-complet-AAAAMMJJHHMM-quotidienne.json.gz --force`
+   `node backend/src/server.js --restaurer-complet bbl-complet-AAAAMMJJHHMM-quotidienne.json.gz --force`
    Une copie intégrale de la base actuelle est d’abord écrite dans `DATA_DIR/backups`, puis TOUTE la base est remplacée (comptes, photos, rapports, journal compris).
 3. Retirer l’accès externe à la base, redémarrer le service. Vérifier la connexion du DCM et quelques données récentes.
-   (Ancienne copie SQLite `.db` de la v7.0 : `node server/migrer_sqlite.js <fichier.db> --force`.)
+   (Ancienne copie SQLite `.db` de la v7.0 : `npm run migrer:sqlite -- <fichier.db> --force`.)
 
 **c) Tester une restauration** (recommandé avant la production, exigence 16.04) : sur un ordinateur avec PostgreSQL local, lancer
-`node server/server.js --restaurer-complet <copie.json.gz>` sur une base vide (par exemple `DB_SCHEMA=essai_restauration`), puis `node server/server.js` avec la même variable et vérifier les données. Cela ne touche jamais la production.
+`node backend/src/server.js --restaurer-complet <copie.json.gz>` sur une base vide (par exemple `DB_SCHEMA=essai_restauration`), puis `npm start` avec la même variable et vérifier les données. Cela ne touche jamais la production.
 
 ## 5. Règles impératives
 

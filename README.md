@@ -3,25 +3,52 @@
 Stocks, ventes, encaissements, commissions, contrats, réseau de distribution, suivi terrain,
 **visibilité commerciale et dotations de supports**, **horaires d'activité** et **rapports intelligents**.
 
-Prérequis : **Node.js ≥ 22.13** (https://nodejs.org). Mode serveur : **PostgreSQL ≥ 15** et `npm ci --omit=dev`
-(connexion par la variable `DATABASE_URL`, voir `docs/INSTALLATION.md`).
+## Organisation du projet
 
-- **Démo immédiate** : générez `dist/BBL_Energy.html` avec `node build.js` (dossier `dist/` exclu du dépôt), puis ouvrez-le dans Chrome ou Edge (données fictives sur cet appareil).
-- **Démo avec serveur** : `node server/server.js --init --demo` puis `node server/server.js` (ou `INITIALISER_DEMO.bat` puis `DEMARRER_SERVEUR.bat` sous Windows).
-  Les identifiants sont écrits dans `data/IDENTIFIANTS_INITIAUX.txt`. Au démarrage, le serveur génère `dist/` s'il est absent.
-- **Production** : `node server/server.js --init` et `node server/server.js` (ou `INITIALISER_PRODUCTION.bat` puis `DEMARRER_SERVEUR.bat`). Hébergement Render : `render.yaml`.
-- **Venir d'une base SQLite (v7.0)** : `node server/migrer_sqlite.js data/bbl.db` transfère tout vers PostgreSQL (rapports et photos compris).
+```
+backend/            API, droits, PostgreSQL, synchronisation par différences, rapports (Node.js + pilote « pg »)
+  src/              server.js (API), config.js (fichier .env), db.js, tracker.js, sync.js, reports.js, migrer_sqlite.js
+  tests/            tests du serveur (PostgreSQL requis)
+  .env.exemple      modèle de configuration → copier en backend/.env (jamais publié)
+frontend/           interface (page unique, fonctionne hors connexion, installable sur téléphone)
+  src/              ui.js, ui_v7.js, styles.css, index.template.html…
+  public/           service worker, manifeste, icônes
+  build.js          construit frontend/dist/ (BBL_Energy.html + fichiers publics)
+shared/             règles métier communes (engine.js) : exécutées par le backend, reprises par le frontend
+  tests/            tests des règles métier (sans base)
+deploy/  docs/      déploiement (Docker, systemd, Caddy) et documentation
+```
 
-Documentation :
-- `docs/RAPPORT_CONFORMITE_V7.md` — tableau de conformité V7.0, anomalies corrigées, arbitrages, limites, étapes avant production.
+Le backend ne génère aucune interface : il sert les fichiers construits par le frontend (`FRONTEND_DIST`, par défaut `frontend/dist`).
+Le frontend ne parle au backend que par l'API `/api/…`.
+
+## Démarrage
+
+Prérequis : **Node.js ≥ 22.13** (https://nodejs.org) et, en mode serveur, **PostgreSQL ≥ 15**.
+
+```bash
+npm ci --omit=dev                      # dépendances du backend (espaces de travail npm)
+cp backend/.env.exemple backend/.env   # puis renseigner DATABASE_URL (Windows : copy backend\.env.exemple backend\.env)
+npm run build                          # construit le frontend (frontend/dist)
+npm run init:demo                      # base de démonstration (ou npm run init:prod : base de production vide)
+npm start                              # http://localhost:8080
+```
+
+- **Sous Windows** : `INITIALISER_DEMO.bat` (ou `INITIALISER_PRODUCTION.bat`) puis `DEMARRER_SERVEUR.bat`. Ils lisent `backend\.env`.
+- **Démo sans serveur** : `npm run build`, puis ouvrir `frontend/dist/BBL_Energy.html` dans Chrome ou Edge (données fictives sur cet appareil).
+- Les identifiants initiaux sont écrits dans `backend/data/IDENTIFIANTS_INITIAUX.txt` (à supprimer après distribution des accès).
+- **Venir d'une base SQLite (v7.0)** : `npm run migrer:sqlite -- chemin/vers/bbl.db` transfère tout vers PostgreSQL (rapports et photos compris).
+- **Tests** : `npm test` (PostgreSQL démarré ; base de test `TEST_DATABASE_URL`, schémas jetables). `npm run test:shared` : règles métier seules, sans base.
+- Hébergement Render : `render.yaml` (production) et `render-recette.yaml` (recette).
+
+## Documentation
+- `docs/INSTALLATION.md` — installation locale / serveur Linux, configuration `.env`.
 - `docs/DEPLOIEMENT_RENDER.md` — installation et déploiement Render, retour arrière.
 - `docs/RECETTE.md` — environnement de recette (`render-recette.yaml`) et cahier de recette.
 - `docs/SAUVEGARDE_RESTAURATION.md` — sauvegardes (photos comprises) et restauration.
+- `docs/RAPPORT_CONFORMITE_V7.md` — tableau de conformité V7.0, anomalies corrigées, arbitrages, limites, étapes avant production.
 - `docs/GUIDE_UTILISATEUR.md` — guide par profil.
 - `docs/DROITS_GESTIONNAIRES.md` — droits des gestionnaires : audit, matrice, tests, vérification manuelle.
-- `docs/INSTALLATION.md` — installation locale / serveur Linux.
 - `docs/RAPPORT_CORRECTIONS.md` — audit et corrections v6 → v7 (mission précédente).
 
-Code : `app/engine.js` (règles métier, exécutées par le serveur), `app/ui.js` + `app/ui_v7.js` (interface), `server/server.js` (droits, API), `server/db.js` (PostgreSQL), `server/tracker.js` + `server/sync.js` (écritures et synchronisation par différences),
-`server/reports.js` (planification 08h00 des rapports). Après modification : `node build.js`. Tests : `npm test` (PostgreSQL démarré).
 L'application d'origine (v6) est conservée sans modification dans `original/`.

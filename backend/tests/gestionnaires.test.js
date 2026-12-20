@@ -6,8 +6,8 @@ const assert = require('node:assert/strict');
 const { spawn, execFileSync } = require('node:child_process');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const PG = require('./_pg.js'); const SCH = PG.newSchema('gest');
-const E = require('../app/engine.js');
-const ROOT = path.resolve(__dirname, '..');
+const E = require('../../shared/engine.js');
+const ROOT = path.resolve(__dirname, '..', '..'); // racine du projet
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'bbl-gest-')); const PORT = 20000 + Math.floor(Math.random() * 800); const BASE = 'http://127.0.0.1:' + PORT + '/api/';
 let srv, CREDS = {};
 class Client {
@@ -22,9 +22,9 @@ const as = l => new Client().login(l);
 const journal = () => { const db = PG.sqlite(SCH); const r = db.prepare("SELECT login, cmd, payload, ok, error FROM commands ORDER BY id DESC LIMIT 400").all(); db.close(); return r; };
 test.before(async () => {
   const env = Object.assign({}, process.env, { DATA_DIR: DATA, PORT: String(PORT), HOST: '127.0.0.1', NODE_NO_WARNINGS: '1', REPORTS_DISABLED: '1', REPORT_TEST_CLOCK: '1' }, PG.pgEnv(SCH));
-  execFileSync(process.execPath, [path.join(ROOT, 'server/server.js'), '--init', '--demo'], { env, stdio: 'pipe' });
+  execFileSync(process.execPath, [path.join(ROOT, 'backend/src/server.js'), '--init', '--demo'], { env, stdio: 'pipe' });
   fs.readFileSync(path.join(DATA, 'IDENTIFIANTS_INITIAUX.txt'), 'utf8').split('\n').forEach(l => { const m = /^(\w+)\s+(\S+)\s+(\S+-\S+-\S+)/.exec(l); if (m) CREDS[m[2]] = { role: m[1], pw: m[3] }; });
-  srv = spawn(process.execPath, [path.join(ROOT, 'server/server.js')], { env, stdio: 'pipe' });
+  srv = spawn(process.execPath, [path.join(ROOT, 'backend/src/server.js')], { env, stdio: 'pipe' });
   for (let i = 0; i < 80; i++) { try { if ((await fetch(BASE + 'health')).ok) return; } catch (e) { } await new Promise(r => setTimeout(r, 150)); } throw new Error('serveur non démarré');
 });
 test.after(async () => { if (srv && srv.exitCode === null) { const ex = new Promise(r => srv.once('exit', r)); srv.kill(); await ex; } PG.dropSchema(SCH); });
@@ -128,7 +128,7 @@ test('rapports : le gestionnaire lit les rapports de son portefeuille diffusés 
 
 /* ---------- moteur : refus par défaut de TOUTES les commandes pour les deux profils ---------- */
 test('refus par défaut : aucune commande métier exécutable par un gestionnaire (liste extraite du code)', () => {
-  const src = fs.readFileSync(path.join(ROOT, 'app/engine.js'), 'utf8'); const cmds = [...new Set([...src.matchAll(/^\s{2}(\w+): function \(p, a\)/gm)].map(m => m[1]))];
+  const src = fs.readFileSync(path.join(ROOT, 'shared/engine.js'), 'utf8'); const cmds = [...new Set([...src.matchAll(/^\s{2}(\w+): function \(p, a\)/gm)].map(m => m[1]))];
   assert.ok(cmds.length > 50, 'commandes trouvées : ' + cmds.length);
   const st = E.seed(); E.bindState(st);
   // exception décidée le 12/12/2026 : la gestionnaire gère son propre stock (elle approvisionne son portefeuille) — liste fermée, rien d'autre

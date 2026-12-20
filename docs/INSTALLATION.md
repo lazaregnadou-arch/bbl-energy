@@ -4,7 +4,7 @@ Deux façons d'utiliser l'application, avec **le même fichier d'interface** :
 
 | | Mode local (démo) | Mode serveur (production) |
 |---|---|---|
-| Lancement | Ouvrir `dist/BBL_Energy.html` dans Chrome / Edge | `node server/server.js` puis ouvrir l'adresse du serveur |
+| Lancement | Ouvrir `frontend/dist/BBL_Energy.html` dans Chrome / Edge | `npm start` puis ouvrir l'adresse du serveur |
 | Données | Navigateur de **cet appareil uniquement** | Base **PostgreSQL** centralisée, partagée par tous |
 | Connexion | Bouton de profil (démonstration, **aucune sécurité**) | Identifiant + mot de passe, droits contrôlés par le serveur |
 | Plusieurs appareils | Non | Oui (synchronisation toutes les 20 s et à chaque opération) |
@@ -16,7 +16,8 @@ Deux façons d'utiliser l'application, avec **le même fichier d'interface** :
 
 - **Node.js 22.13 ou plus récent** (recommandé : Node.js 24 LTS) — <https://nodejs.org>.
 - **PostgreSQL 15 ou plus récent** (testé avec la 18) — <https://www.postgresql.org/download/>, ou une base gérée par l'hébergeur (Render, etc.).
-- Une seule dépendance Node : le pilote `pg`, installé par `npm ci --omit=dev` (les fichiers `.bat` le font automatiquement au premier lancement).
+- Une seule dépendance Node (backend) : le pilote `pg`, installé par `npm ci --omit=dev` à la racine (les fichiers `.bat` le font automatiquement au premier lancement).
+- Organisation : `backend/` (serveur), `frontend/` (interface, construite par `npm run build` dans `frontend/dist`), `shared/` (règles métier communes). Voir `README.md`.
 - Un ordinateur ou serveur allumé en permanence (Windows, Linux ou macOS).
 - **Pour une utilisation sur téléphone : une adresse HTTPS** (nom de domaine + certificat). Sans HTTPS, les navigateurs mobiles **bloquent le GPS et la caméra**. Voir § 4.
 
@@ -30,48 +31,58 @@ CREATE USER bbl WITH PASSWORD 'un-mot-de-passe-solide';
 CREATE DATABASE bbl OWNER bbl;
 ```
 
-Le serveur crée lui-même ses tables au premier lancement. La connexion se règle avec la variable
-`DATABASE_URL=postgres://bbl:MOTDEPASSE@localhost:5432/bbl` (sous Windows : copier `config_bdd.exemple.bat` en `config_bdd.bat` et le compléter).
+Le serveur crée lui-même ses tables au premier lancement.
+
+### Configurer le backend : fichier `backend/.env`
+
+Copier `backend/.env.exemple` en **`backend/.env`** et renseigner au minimum
+`DATABASE_URL=postgres://bbl:MOTDEPASSE@localhost:5432/bbl`. Toutes les variables du serveur y sont décrites (port, proxy, sauvegardes, recette, IA…).
+- Le fichier contient des secrets : il est exclu de Git (`.gitignore`) et de l'image Docker (`.dockerignore`).
+- Les variables déjà définies par l'hébergeur, systemd ou la ligne de commande sont **prioritaires** sur le fichier.
+- Autre fichier : `ENV_FILE=/chemin/fichier.env` ; aucun fichier : `ENV_FILE=aucun`.
+- Chemins relatifs (`DATA_DIR`, `FRONTEND_DIST`) : par rapport au dossier `backend/`.
 
 ## 2. Essai rapide sur un PC Windows
 
 1. Décompresser le dossier, par exemple dans `C:\BBL-Energy`. Installer PostgreSQL et créer la base (§ 1).
-2. Copier `config_bdd.exemple.bat` en **`config_bdd.bat`** et y mettre le mot de passe de la base.
+2. Copier `backend\.env.exemple` en **`backend\.env`** et y mettre le mot de passe de la base (`DATABASE_URL`).
 3. Double-cliquer **`INITIALISER_DEMO.bat`** (base de démonstration, données fictives) — ou **`INITIALISER_PRODUCTION.bat`** (base vide).
-   Les identifiants provisoires s'affichent et sont écrits dans `data\IDENTIFIANTS_INITIAUX.txt`.
+   Les identifiants provisoires s'affichent et sont écrits dans `backend\data\IDENTIFIANTS_INITIAUX.txt`.
 4. Double-cliquer **`DEMARRER_SERVEUR.bat`**.
 5. Ouvrir <http://localhost:8080> dans Chrome ou Edge, se connecter avec `admin` et le mot de passe provisoire, puis choisir un nouveau mot de passe.
-6. **Supprimer `data\IDENTIFIANTS_INITIAUX.txt`** après avoir distribué les accès.
+6. **Supprimer `backend\data\IDENTIFIANTS_INITIAUX.txt`** après avoir distribué les accès.
 
 Depuis un autre appareil du même réseau Wi-Fi : `http://<adresse-IP-du-PC>:8080` (autoriser le port 8080 dans le pare-feu Windows). GPS et caméra resteront bloqués sur téléphone tant que l'accès n'est pas en HTTPS.
 
 ## 3. Commandes
 
 ```bash
-node build.js                                  # régénère dist/BBL_Energy.html après modification de app/*.js
-node server/server.js --init --demo            # base de démonstration (+ comptes de test pour chaque profil)
-node server/server.js --init --admin dg.bbl    # base de production vide, compte manager « dg.bbl »
-node server/server.js                          # démarrage
-node server/server.js --reset-password koffi   # nouveau mot de passe provisoire (compte oublié ou bloqué)
-node server/server.js --restaurer-complet data/backups/bbl-complet-….json.gz   # restauration d'une copie intégrale (serveur arrêté)
-node server/migrer_sqlite.js data/bbl.db       # transfert d'une base SQLite de la v7.0 vers PostgreSQL (§ 8)
-npm test                                       # tests automatisés (règles de gestion, V7.0 détaillée, suivi des modifications, serveur, transfert)
+# depuis la racine du projet
+npm run build                                  # construit le frontend (frontend/dist) après modification de frontend/src ou shared/engine.js
+npm run init:demo                              # base de démonstration (+ comptes de test pour chaque profil)
+npm run init:prod -- --admin dg.bbl            # base de production vide, compte manager « dg.bbl »
+npm start                                      # démarrage du backend
+node backend/src/server.js --reset-password koffi   # nouveau mot de passe provisoire (compte oublié ou bloqué)
+node backend/src/server.js --restaurer-complet backend/data/backups/bbl-complet-….json.gz   # restauration d'une copie intégrale (serveur arrêté)
+npm run migrer:sqlite -- data/bbl.db           # transfert d'une base SQLite de la v7.0 vers PostgreSQL (§ 8)
+npm test                                       # tous les tests (règles métier + serveur ; PostgreSQL démarré)
+npm run test:shared                            # règles métier seules, sans base
 ```
 
 Hébergement Render : voir `docs/DEPLOIEMENT_RENDER.md`. Sauvegardes : `docs/SAUVEGARDE_RESTAURATION.md`.
 
 Variables d'environnement : `DATABASE_URL` (postgres://postgres@localhost:5432/bbl), `DB_SCHEMA` (optionnel), `PGSSL=1` (connexion TLS à une base distante),
-`PORT` (8080), `HOST` (0.0.0.0), `DATA_DIR` (./data : sauvegardes fichiers et identifiants initiaux), `SESSION_HOURS` (12),
+`PORT` (8080), `HOST` (0.0.0.0), `DATA_DIR` (backend/data : sauvegardes fichiers et identifiants initiaux), `FRONTEND_DIST` (frontend/dist), `SESSION_HOURS` (12),
 `BACKUP_HOURS` (6), `BACKUP_KEEP` (30), `DB_BACKUP_KEEP` (7 copies intégrales), `TRUST_PROXY=1` (derrière un proxy HTTPS), `FORCE_SECURE_COOKIE=1`,
 `REPORT_HOUR` (8, heure UTC = heure d'Abidjan), `AI_PROVIDER` / `AI_API_KEY` / `AI_MODEL` (reformulation IA facultative, après validation du DCM).
-Les tests utilisent `TEST_DATABASE_URL` (postgres://postgres@localhost:5432/bbl_test) et un schéma jetable supprimé à la fin.
+Toutes ces variables peuvent être écrites dans `backend/.env`. Les tests utilisent `TEST_DATABASE_URL` (lue aussi dans `backend/.env`) (postgres://postgres@localhost:5432/bbl_test) et un schéma jetable supprimé à la fin.
 
 ## 4. Mise en production (accès par téléphone, HTTPS)
 
 Recommandé : un petit serveur Linux (VPS) avec un nom de domaine, par exemple `app.bbl-energy.ci`.
 
-1. Copier le projet dans `/opt/bbl-energy`, installer Node.js 24 et PostgreSQL, créer la base (§ 1), puis `npm ci --omit=dev`.
-2. Écrire `DATABASE_URL=…` dans `/etc/bbl-energy.env` (droits 600), puis `cd /opt/bbl-energy && DATABASE_URL=… node server/server.js --init --admin <identifiant>`
+1. Copier le projet dans `/opt/bbl-energy`, installer Node.js 24 et PostgreSQL, créer la base (§ 1), puis `npm ci --omit=dev && npm run build`.
+2. Copier `backend/.env.exemple` en `backend/.env` (droits 600, propriétaire `bbl`) et y écrire `DATABASE_URL=…`, puis `cd /opt/bbl-energy && npm run init:prod -- --admin <identifiant>`
 3. Installer le service : `deploy/bbl-energy.service` (redémarrage automatique, lit `/etc/bbl-energy.env`).
 4. Installer **Caddy** (<https://caddyserver.com>) avec `deploy/Caddyfile` : le certificat HTTPS est obtenu et renouvelé automatiquement.
 5. Ouvrir `https://app.bbl-energy.ci` sur les téléphones → menu du navigateur → « Ajouter à l'écran d'accueil ».
@@ -89,7 +100,7 @@ Alternatives : `render.yaml` (Render : service web + base PostgreSQL gérée, cr
 
 ## 6. Sauvegarde et restauration
 
-- **Automatique** : fichier compressé toutes les 6 h dans `data/backups/` (30 conservés) + au démarrage et à l'arrêt.
+- **Automatique** : fichier compressé toutes les 6 h dans `backend/data/backups/` (30 conservés) + au démarrage et à l'arrêt.
 - **Points de restauration** (dans PostgreSQL) : toutes les 200 opérations, au plus tard toutes les heures s'il y a eu de l'activité, au démarrage, avant chaque restauration (60 conservés).
 - **Manuelle** : Paramètres → Sauvegardes → « Télécharger une sauvegarde complète ».
 - **Restauration** : Paramètres → Sauvegardes (point de restauration ou fichier). L'état précédent est conservé.
@@ -101,7 +112,7 @@ Alternatives : `render.yaml` (Render : service web + base PostgreSQL gérée, cr
 
 1. Arrêter le serveur v7.0. Garder une copie de `data/bbl.db`.
 2. Installer PostgreSQL, créer la base (§ 1) et définir `DATABASE_URL`.
-3. `npm ci --omit=dev` puis `node server/migrer_sqlite.js data/bbl.db`
+3. `npm ci --omit=dev`, renseigner `backend/.env`, puis `npm run migrer:sqlite -- data/bbl.db`
    (état métier, comptes et mots de passe, journal, photos, points de restauration ; le fichier SQLite n'est jamais modifié).
 4. Démarrer le serveur : chaque utilisateur se reconnecte une fois (les sessions ne sont pas transférées).
 
@@ -123,5 +134,5 @@ Alternatives : `render.yaml` (Render : service web + base PostgreSQL gérée, cr
 
 ## 7. Mode local (démo sur un seul appareil)
 
-Ouvrir `dist/BBL_Energy.html`. Les données restent dans le navigateur ; le menu `⋯` permet d'exporter / importer une sauvegarde et de réinitialiser la démo.
+Lancer `npm run build` puis ouvrir `frontend/dist/BBL_Energy.html`. Les données restent dans le navigateur ; le menu `⋯` permet d'exporter / importer une sauvegarde et de réinitialiser la démo.
 Ce mode ne doit pas être utilisé pour des données réelles partagées.

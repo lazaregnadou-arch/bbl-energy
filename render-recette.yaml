@@ -28,8 +28,8 @@ services:
     region: frankfurt
     branch: recette          # branche dédiée à la recette : un envoi sur cette branche ne déploie jamais la production (main)
     autoDeployTrigger: commit  # chaque envoi sur la branche « recette » redéploie la recette (et elle seule)
-    buildCommand: npm ci --omit=dev && node build.js
-    startCommand: node server/server.js --auto-init
+    buildCommand: npm ci --omit=dev && npm run build   # installe le backend, construit le frontend (frontend/dist)
+    startCommand: node backend/src/server.js --auto-init
     healthCheckPath: /api/health
     envVars:
       - key: NODE_VERSION

@@ -1,5 +1,5 @@
 /* ============ BBL ENERGY — INTERFACE V7.0 détaillée : visibilité (21), horaires (20), rapports IA (19), espaces DG / DAF / Communication ============
-   Ce fichier est inséré par build.js dans le même script que ui.js, avant le démarrage. Toutes les données affichées
+   Ce fichier est inséré par frontend/build.js dans le même script que ui.js, avant le démarrage. Toutes les données affichées
    proviennent de l'état filtré envoyé par le serveur : les exports reprennent donc exactement les droits du profil. */
 I.eye = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21V4h11l-1.5 4L15 12H6"/><path d="M4 21h4"/></svg>';
 I.clock = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';

@@ -5,24 +5,24 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
-const ROOT = path.resolve(__dirname, '..');
+const ROOT = path.resolve(__dirname, '..', '..'); // racine du projet
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const PG = require('./_pg.js'); const SCHEMAS = []; const sch = () => { const s = PG.newSchema('disque'); SCHEMAS.push(s); return s; };
 test.after(() => { SCHEMAS.forEach(PG.dropSchema); });
 const baseEnv = extra => { const e = Object.assign({}, process.env, { NODE_NO_WARNINGS: '1', REPORTS_DISABLED: '1', HOST: '127.0.0.1', ADMIN_PASSWORD: 'Admin-Disque-2026' }, PG.pgEnv(sch()), extra); for (const k of Object.keys(extra)) if (extra[k] === undefined) delete e[k]; return e; };
-async function start(env) { const p = spawn(process.execPath, [path.join(ROOT, 'server/server.js'), '--auto-init'], { env, stdio: ['ignore', 'pipe', 'pipe'] }); let out = ''; p.stdout.on('data', d => out += d); p.stderr.on('data', d => out += d);
+async function start(env) { const p = spawn(process.execPath, [path.join(ROOT, 'backend/src/server.js'), '--auto-init'], { env, stdio: ['ignore', 'pipe', 'pipe'] }); let out = ''; p.stdout.on('data', d => out += d); p.stderr.on('data', d => out += d);
   for (let i = 0; i < 80; i++) { if (p.exitCode !== null) return { p, out, dead: true }; try { const r = await fetch('http://127.0.0.1:' + env.PORT + '/api/health'); if (r.ok) return { p, out: () => out, health: await r.json() }; } catch (e) { } await sleep(150); }
   return { p, out, dead: true }; }
 const stop = s => new Promise(ok => { if (s.p.exitCode !== null) return ok(); s.p.once('exit', ok); s.p.kill(); });
 
 test('Render, disque absent (DATA_DIR inexistant) : démarrage refusé, aucun dossier ni aucune base créés', () => {
   const missing = path.join(os.tmpdir(), 'bbl-disque-absent-' + Date.now());
-  const r = spawnSync(process.execPath, [path.join(ROOT, 'server/server.js'), '--auto-init'], { env: baseEnv({ RENDER: 'true', DATA_DIR: missing, PORT: '1', STORAGE_MODE: undefined, APP_ENV: 'recette' }), encoding: 'utf8', timeout: 15000 });
+  const r = spawnSync(process.execPath, [path.join(ROOT, 'backend/src/server.js'), '--auto-init'], { env: baseEnv({ RENDER: 'true', DATA_DIR: missing, PORT: '1', STORAGE_MODE: undefined, APP_ENV: 'recette' }), encoding: 'utf8', timeout: 15000 });
   assert.equal(r.status, 1); assert.match(r.stderr, /ARRÊT DE SÉCURITÉ : aucun disque persistant monté/); assert.ok(!fs.existsSync(missing), 'aucun dossier créé sur le stockage temporaire');
 });
 
 test('Render en production, DATA_DIR absent : refus existant inchangé', () => {
-  const r = spawnSync(process.execPath, [path.join(ROOT, 'server/server.js'), '--auto-init'], { env: baseEnv({ RENDER: 'true', DATA_DIR: undefined, PORT: '1', STORAGE_MODE: undefined, APP_ENV: undefined }), encoding: 'utf8', timeout: 15000 });
+  const r = spawnSync(process.execPath, [path.join(ROOT, 'backend/src/server.js'), '--auto-init'], { env: baseEnv({ RENDER: 'true', DATA_DIR: undefined, PORT: '1', STORAGE_MODE: undefined, APP_ENV: undefined }), encoding: 'utf8', timeout: 15000 });
   assert.equal(r.status, 1); assert.match(r.stderr, /stockage non persistant/);
 });
 

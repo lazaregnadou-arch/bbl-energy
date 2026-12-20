@@ -1,23 +1,24 @@
 #!/usr/bin/env node
 /* ============ BBL ENERGY — TRANSFERT D'UNE BASE SQLite (v7.0) VERS PostgreSQL (v7.1) ============
-   Usage :  node server/migrer_sqlite.js data/bbl.db [--force]
-   Variables : DATABASE_URL, DB_SCHEMA (comme le serveur).
+   Usage :  npm run migrer:sqlite -- chemin/vers/bbl.db [--force]   (ou, dans backend/ : node src/migrer_sqlite.js chemin/vers/bbl.db)
+   Variables : DATABASE_URL, DB_SCHEMA (comme le serveur, fichier backend/.env compris).
    Transfère : état métier, comptes (mots de passe inchangés), journal des opérations, photos, points de restauration,
    rapports intelligents (lectures et exécutions comprises) et appareils de confiance.
    Les sessions ne sont pas transférées : chaque utilisateur se reconnecte une fois.
    La base SQLite est ouverte en LECTURE SEULE : elle n'est jamais modifiée.
 */
 'use strict';
+require('./config.js'); // fichier backend/.env (DATABASE_URL, DB_SCHEMA)
 const fs = require('node:fs');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
-const E = require('../app/engine.js');
+const E = require('../../shared/engine.js');
 const { createDb } = require('./db.js');
 const { createStore } = require('./tracker.js');
 
 async function main() {
   const args = process.argv.slice(2); const file = args.find(a => !a.startsWith('--')); const force = args.includes('--force');
-  if (!file || !fs.existsSync(file)) { console.error('Usage : node server/migrer_sqlite.js <fichier bbl.db> [--force]'); process.exit(1); }
+  if (!file || !fs.existsSync(file)) { console.error('Usage : npm run migrer:sqlite -- <fichier bbl.db> [--force]'); process.exit(1); }
   const url = process.env.DATABASE_URL || 'postgres://postgres@localhost:5432/bbl';
   const src = new DatabaseSync(path.resolve(file), { readOnly: true });
   const db = createDb({ url, schema: process.env.DB_SCHEMA || null });
@@ -64,7 +65,7 @@ async function main() {
     console.log('Transfert terminé vers ' + url.replace(/\/\/([^:@/]+):[^@/]*@/, '//$1:***@') + '\n' +
       '  version des données : ' + row.version + ' · ventes ' + st.sales.length + ' · mouvements ' + st.moves.length + ' · lignes métier ' + rows.n + '\n' +
       '  comptes ' + counts.users + ' · opérations journalisées ' + counts.commands + ' · photos ' + counts.photos + ' · points de restauration ' + counts.snapshots + ' · rapports ' + counts.reports + '\n' +
-      'Démarrez le serveur :  node server/server.js   (chaque utilisateur devra se reconnecter une fois)');
+      'Démarrez le serveur :  npm start   (chaque utilisateur devra se reconnecter une fois)');
   } finally { src.close(); await db.close(); }
 }
 main().catch(e => { console.error('Transfert impossible : ' + (e.stack || e.message) + '\nAucune donnée SQLite n’a été modifiée. Corrigez puis relancez avec --force.'); process.exit(1); });

@@ -1,13 +1,13 @@
-/* Synchronisation par différences (server/sync.js + E.viewParts + E.applyDelta) :
+/* Synchronisation par différences (backend/src/sync.js + E.viewParts + E.applyDelta) :
    - la vue complète construite par le serveur (règles par collection + clés des lignes) est identique à E.viewFor, pour chaque profil ;
    - un navigateur qui applique les différences obtient exactement la même vue qu'un rechargement complet,
      quel que soit le moment où il se synchronise (opérations quelconques, changements de périmètre compris), pour les 11 profils. */
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const E = require('../app/engine.js');
-const { createStore } = require('../server/tracker.js');
-const { createSync } = require('../server/sync.js');
+const E = require('../../shared/engine.js');
+const { createStore } = require('../src/tracker.js');
+const { createSync } = require('../src/sync.js');
 const MGR = { role: 'manager', ref: 'mgr1' };
 const wire = o => JSON.parse(JSON.stringify(o)); // simule le passage par le réseau
 

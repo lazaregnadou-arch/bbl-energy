@@ -1,10 +1,11 @@
 /* Tests du serveur (authentification, droits, filtrage, atomicité, sauvegardes) — node --test tests/ */
 'use strict';
+require('./_pg.js'); // configuration isolée du fichier .env du poste
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { spawn, execFileSync } = require('node:child_process');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
-const ROOT = path.resolve(__dirname, '..');
+const ROOT = path.resolve(__dirname, '..', '..'); // racine du projet
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'bbl-api-'));
 const PORT = 18000 + Math.floor(Math.random() * 1000);
 const BASE = 'http://127.0.0.1:' + PORT + '/api/';
@@ -28,15 +29,15 @@ class Client {
 }
 
 test.before(async () => {
-  execFileSync(process.execPath, [path.join(ROOT, 'server/server.js'), '--init', '--demo'], { env, stdio: 'pipe' });
+  execFileSync(process.execPath, [path.join(ROOT, 'backend/src/server.js'), '--init', '--demo'], { env, stdio: 'pipe' });
   fs.readFileSync(path.join(DATA, 'IDENTIFIANTS_INITIAUX.txt'), 'utf8').split('\n').forEach(l => { const m = /^(\w+)\s+(\S+)\s+(\S+-\S+-\S+)/.exec(l); if (m) CREDS[m[2]] = { role: m[1], pw: m[3] }; });
-  srv = spawn(process.execPath, [path.join(ROOT, 'server/server.js')], { env, stdio: 'pipe' });
+  srv = spawn(process.execPath, [path.join(ROOT, 'backend/src/server.js')], { env, stdio: 'pipe' });
   for (let i = 0; i < 60; i++) { try { const r = await fetch(BASE + 'health'); if (r.ok) return; } catch (e) { } await new Promise(r => setTimeout(r, 150)); }
   throw new Error('serveur non démarré');
 });
 test.after(async () => {
   if (srv) { srv.kill(); await new Promise(r => srv.once('exit', r)); }
-  const { createDb } = require('../server/db.js'); const db = createDb({ url: DATABASE_URL, schema: DB_SCHEMA }); await db.dropSchema(); await db.close();
+  const { createDb } = require('../src/db.js'); const db = createDb({ url: DATABASE_URL, schema: DB_SCHEMA }); await db.dropSchema(); await db.close();
 });
 
 test('page servie avec en-têtes de sécurité ; santé ; non connecté', async () => {
@@ -133,16 +134,16 @@ test('PostgreSQL : après redémarrage, l’état relu en base est identique (ve
   assert.equal((await m.cmd('notifRead', { to: 'mgr' })).status, 200);
   const before = (await m.req('state')).body;
   srv.kill(); await new Promise(x => srv.once('exit', x));
-  srv = spawn(process.execPath, [path.join(ROOT, 'server/server.js')], { env, stdio: 'pipe' });
+  srv = spawn(process.execPath, [path.join(ROOT, 'backend/src/server.js')], { env, stdio: 'pipe' });
   for (let i = 0; i < 80; i++) { try { const h = await fetch(BASE + 'health'); if (h.ok) break; } catch (e) { } await new Promise(x => setTimeout(x, 150)); }
   const after = (await m.req('state')).body;
   assert.equal(after.v, before.v); assert.deepEqual(after.state, before.state);
-  const sql = require('../server/db.js').createDb({ url: DATABASE_URL, schema: DB_SCHEMA });
+  const sql = require('../src/db.js').createDb({ url: DATABASE_URL, schema: DB_SCHEMA });
   try { const v = await sql.one("SELECT COUNT(*) n FROM v_mouvements WHERE id=$1 AND statut='approuvé'", [r.body.result.id]); assert.equal(v.n, 1); } finally { await sql.close(); }
 });
 
 test('synchronisation par différences via HTTP : commande et rafraîchissement', async () => {
-  const E = require('../app/engine.js');
+  const E = require('../../shared/engine.js');
   const d = new Client(); await d.login('adjame'); const m = new Client(); await m.login('admin');
   const full = (await d.req('state')).body; assert.ok(full.idx && full.scope && full.lim.ledger === 3000);
   const st = full.state, idx = full.idx;

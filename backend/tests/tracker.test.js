@@ -1,14 +1,14 @@
-/* Tests du suivi des modifications (server/tracker.js), sans base de données :
+/* Tests du suivi des modifications (backend/src/tracker.js), sans base de données :
    - après chaque opération acceptée, l'état reconstruit à partir des SEULS changements enregistrés est identique à l'état en mémoire ;
    - après chaque opération refusée, l'état en mémoire est exactement celui d'avant. */
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const E = require('../app/engine.js');
-const { createStore } = require('../server/tracker.js');
+const E = require('../../shared/engine.js');
+const { createStore } = require('../src/tracker.js');
 const MGR = { role: 'manager', ref: 'mgr1' };
 
-/* base « factice » appliquant les changements comme server/db.js */
+/* base « factice » appliquant les changements comme backend/src/db.js */
 function fakeDb() {
   let layout = null; const docs = new Map(); const rows = new Map(); // coll → Map(k → {ord, json})
   const coll = c => { if (!rows.has(c)) rows.set(c, new Map()); return rows.get(c); };

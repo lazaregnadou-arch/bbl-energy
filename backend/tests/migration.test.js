@@ -1,13 +1,14 @@
 /* Transfert d'une base SQLite v7.0 vers PostgreSQL : données, comptes et mots de passe conservés */
 'use strict';
+require('./_pg.js'); // configuration isolée du fichier .env du poste
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { spawn, execFileSync } = require('node:child_process');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), crypto = require('node:crypto'), zlib = require('node:zlib');
 const { DatabaseSync } = require('node:sqlite');
-const E = require('../app/engine.js');
-const { createDb } = require('../server/db.js');
-const ROOT = path.resolve(__dirname, '..');
+const E = require('../../shared/engine.js');
+const { createDb } = require('../src/db.js');
+const ROOT = path.resolve(__dirname, '..', '..'); // racine du projet
 const DATABASE_URL = process.env.TEST_DATABASE_URL || 'postgres://postgres@localhost:5432/bbl_test';
 const DB_SCHEMA = 'test_mig_' + process.pid + '_' + Math.floor(Math.random() * 1e6);
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'bbl-mig-'));
@@ -41,11 +42,11 @@ test.after(async () => {
 
 test('transfert SQLite → PostgreSQL : état, comptes, mots de passe, journal, photos et points de restauration', async () => {
   const st = E.seed(); const pw = 'Ancien-Mot-2026!'; const file = path.join(DATA, 'bbl.db'); oldSqlite(file, st, pw);
-  const out = execFileSync(process.execPath, [path.join(ROOT, 'server/migrer_sqlite.js'), file], { env, encoding: 'utf8' });
+  const out = execFileSync(process.execPath, [path.join(ROOT, 'backend/src/migrer_sqlite.js'), file], { env, encoding: 'utf8' });
   assert.match(out, /Transfert terminé/);
-  assert.throws(() => execFileSync(process.execPath, [path.join(ROOT, 'server/migrer_sqlite.js'), file], { env, stdio: 'pipe' }), /contient déjà/); // pas d'écrasement sans --force
+  assert.throws(() => execFileSync(process.execPath, [path.join(ROOT, 'backend/src/migrer_sqlite.js'), file], { env, stdio: 'pipe' }), /contient déjà/); // pas d'écrasement sans --force
 
-  srv = spawn(process.execPath, [path.join(ROOT, 'server/server.js')], { env, stdio: 'pipe' });
+  srv = spawn(process.execPath, [path.join(ROOT, 'backend/src/server.js')], { env, stdio: 'pipe' });
   const BASE = 'http://127.0.0.1:' + PORT + '/api/';
   for (let i = 0; i < 80; i++) { try { const h = await fetch(BASE + 'health'); if (h.ok) break; } catch (e) { } await new Promise(x => setTimeout(x, 150)); }
   const login = await fetch(BASE + 'login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-BBL': '1' }, body: JSON.stringify({ login: 'admin', password: pw }) });

@@ -7,15 +7,18 @@
   "engines": {
     "node": ">=22.13"
   },
+  "workspaces": [
+    "backend",
+    "frontend"
+  ],
   "scripts": {
-    "build": "node build.js",
-    "test": "node --test \"tests/*.test.js\"",
-    "init:demo": "node server/server.js --init --demo",
-    "init:prod": "node server/server.js --init",
-    "start": "node server/server.js",
-    "migrer:sqlite": "node server/migrer_sqlite.js"
-  },
-  "dependencies": {
-    "pg": "8.23.1"
+    "build": "node frontend/build.js",
+    "start": "node backend/src/server.js",
+    "init:demo": "node backend/src/server.js --init --demo",
+    "init:prod": "node backend/src/server.js --init",
+    "migrer:sqlite": "node backend/src/migrer_sqlite.js",
+    "test": "node --test \"shared/tests/*.test.js\" \"backend/tests/*.test.js\"",
+    "test:shared": "node --test \"shared/tests/*.test.js\"",
+    "test:backend": "node --test \"backend/tests/*.test.js\""
   }
 }
