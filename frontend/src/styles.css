@@ -228,6 +228,16 @@ body.menu-open{overflow:hidden}
 .mi.on{background:var(--soft-g);color:var(--green);font-weight:600}
 .mi.on svg{color:var(--gold-d)}
 .mi .chip{margin-left:auto}
+.mg{display:flex;flex-direction:column}
+.mgh{display:flex;align-items:center;gap:10px;width:100%;padding:11px 12px;border-radius:10px;text-align:left;font-size:14.5px;font-weight:500;color:var(--ink)}
+.mgh:hover{background:var(--bg)}
+.mgh span:first-child{flex:1}
+.mgh i{font-style:normal;color:var(--muted);font-size:17px;line-height:1;transition:transform .15s;display:inline-block}
+.mg.open .mgh i{transform:rotate(90deg)}
+.mg.act:not(.open) .mgh{color:var(--green);font-weight:600}
+.mgb{display:none;flex-direction:column;gap:2px;margin:2px 0 6px 14px;padding-left:8px;border-left:1px solid var(--line)}
+.mg.open .mgb{display:flex}
+.mgb .mi{padding:9px 12px;font-size:14px}
 .mfoot{border-top:1px solid var(--line);padding-top:10px;margin-top:12px;display:flex;flex-direction:column;gap:2px}
 .mfoot .mi{color:var(--muted);font-size:14px}
 .ov{z-index:88}.toast{z-index:95}
