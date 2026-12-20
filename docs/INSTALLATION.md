@@ -54,6 +54,7 @@ Copier `frontend/.env.exemple` en **`frontend/.env`** pour changer les réglages
 | `BBL_SYNC_SECONDS` | 20 | synchronisation automatique (5 à 600 s) |
 | `BBL_RETRY_SECONDS` | 15 | nouvelle tentative si le serveur est injoignable (5 à 600 s) |
 | `BBL_GPS_TIMEOUT_SECONDS` | 20 | délai maximal de la position GPS (5 à 120 s) |
+| `BBL_PAGE_SIZE` | 10 | lignes par page dans les longs tableaux et listes (5 à 100) |
 
 - Ces valeurs sont **écrites dans la page** : elles sont publiques. **Aucun secret** dans ce fichier (les secrets vont dans `backend/.env`).
 - Seules les variables `BBL_…` sont lues ; une valeur invalide arrête la construction avec un message clair.

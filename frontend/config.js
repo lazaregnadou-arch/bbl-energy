@@ -16,6 +16,7 @@ const SETTINGS = {
   BBL_SYNC_SECONDS: { key: 'syncSeconds', def: 20, int: [5, 600], hint: 'entier de 5 à 600' },
   BBL_RETRY_SECONDS: { key: 'retrySeconds', def: 15, int: [5, 600], hint: 'entier de 5 à 600' },
   BBL_GPS_TIMEOUT_SECONDS: { key: 'gpsTimeoutSeconds', def: 20, int: [5, 120], hint: 'entier de 5 à 120' },
+  BBL_PAGE_SIZE: { key: 'pageSize', def: 10, int: [5, 100], hint: 'entier de 5 à 100' },
 };
 
 function loadConfig() {
