@@ -9,6 +9,7 @@
     "node": ">=22.13"
   },
   "scripts": {
+    "build": "node ../frontend/build.js",
     "start": "node src/server.js",
     "init:demo": "node src/server.js --init --demo",
     "init:prod": "node src/server.js --init",
