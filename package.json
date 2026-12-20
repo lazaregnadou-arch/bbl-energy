@@ -17,7 +17,9 @@
     "init:demo": "node backend/src/server.js --init --demo",
     "init:prod": "node backend/src/server.js --init",
     "migrer:sqlite": "node backend/src/migrer_sqlite.js",
-    "test": "node --test \"shared/tests/*.test.js\" \"backend/tests/*.test.js\"",
+    "test": "node --test \"shared/tests/*.test.js\" \"frontend/tests/*.test.js\" \"backend/tests/*.test.js\"",
+    "test:unitaires": "node --test \"shared/tests/*.test.js\" \"frontend/tests/*.test.js\"",
+    "test:integration": "node --test \"backend/tests/*.test.js\"",
     "test:shared": "node --test \"shared/tests/*.test.js\"",
     "test:backend": "node --test \"backend/tests/*.test.js\""
   }

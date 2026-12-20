@@ -44,7 +44,7 @@ npm start                              # http://localhost:8080
 - **Démo sans serveur** : `npm run build`, puis ouvrir `frontend/dist/BBL_Energy.html` dans Chrome ou Edge (données fictives sur cet appareil).
 - Les identifiants initiaux sont écrits dans `backend/data/IDENTIFIANTS_INITIAUX.txt` (à supprimer après distribution des accès).
 - **Venir d'une base SQLite (v7.0)** : `npm run migrer:sqlite -- chemin/vers/bbl.db` transfère tout vers PostgreSQL (rapports et photos compris).
-- **Tests** : `npm test` (PostgreSQL démarré ; base de test `TEST_DATABASE_URL`, schémas jetables). `npm run test:shared` : règles métier seules, sans base.
+- **Tests** : `npm test` (PostgreSQL démarré ; base de test `TEST_DATABASE_URL`, schémas jetables). `npm run test:unitaires` : tests unitaires (règles métier, configuration et menu du frontend, carte), sans base ; `npm run test:integration` : serveur, API et PostgreSQL de bout en bout.
 - Hébergement Render : `render.yaml` (production) et `render-recette.yaml` (recette).
 
 ## Documentation

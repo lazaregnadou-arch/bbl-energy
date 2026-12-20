@@ -7,7 +7,8 @@
 const fs = require('fs'), path = require('path');
 const { loadConfig } = require('./config.js');
 let CFG; try { CFG = loadConfig(); } catch (e) { console.error(e.message); process.exit(1); }
-const SRC = path.join(__dirname, 'src'), PUB = path.join(__dirname, 'public'), DIST = path.join(__dirname, 'dist');
+// FRONTEND_DIST_DIR : autre dossier de sortie (tests d'intégration : construction sans toucher à frontend/dist)
+const SRC = path.join(__dirname, 'src'), PUB = path.join(__dirname, 'public'), DIST = process.env.FRONTEND_DIST_DIR ? path.resolve(process.env.FRONTEND_DIST_DIR) : path.join(__dirname, 'dist');
 const A = f => fs.readFileSync(path.join(SRC, f), 'utf8');
 const engine = fs.readFileSync(path.join(__dirname, '..', 'shared', 'engine.js'), 'utf8'), ui0 = A('ui.js'), ui7 = A('ui_v7.js');
 const BOOT = '/* ============ Démarrage ============ */';
@@ -32,4 +33,4 @@ fs.mkdirSync(DIST, { recursive: true });
 for (const f of ['sw.js', 'manifest.webmanifest']) fs.copyFileSync(path.join(PUB, f), path.join(DIST, f));
 for (const f of fs.readdirSync(path.join(PUB, 'pwa'))) fs.copyFileSync(path.join(PUB, 'pwa', f), path.join(DIST, f));
 fs.writeFileSync(path.join(DIST, 'BBL_Energy.html'), html);
-console.log('frontend/dist/BBL_Energy.html généré (' + Math.round(html.length / 1024) + ' Ko, moteur v' + version + ', configuration ' + (CFG.file ? path.relative(path.join(__dirname, '..'), CFG.file) : 'par défaut') + ')');
+console.log(path.relative(path.join(__dirname, '..'), path.join(DIST, 'BBL_Energy.html')).replace(/\\/g, '/') + ' généré (' + Math.round(html.length / 1024) + ' Ko, moteur v' + version + ', configuration ' + (CFG.file ? path.relative(path.join(__dirname, '..'), CFG.file) : 'par défaut') + ')');

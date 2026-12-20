@@ -85,7 +85,8 @@ node backend/src/server.js --reset-password koffi   # nouveau mot de passe provi
 node backend/src/server.js --restaurer-complet backend/data/backups/bbl-complet-….json.gz   # restauration d'une copie intégrale (serveur arrêté)
 npm run migrer:sqlite -- data/bbl.db           # transfert d'une base SQLite de la v7.0 vers PostgreSQL (§ 8)
 npm test                                       # tous les tests (règles métier + serveur ; PostgreSQL démarré)
-npm run test:shared                            # règles métier seules, sans base
+npm run test:unitaires                         # tests unitaires : règles métier + frontend, sans base
+npm run test:integration                       # tests d’intégration : serveur + API + PostgreSQL
 ```
 
 Hébergement Render : voir `docs/DEPLOIEMENT_RENDER.md`. Sauvegardes : `docs/SAUVEGARDE_RESTAURATION.md`.

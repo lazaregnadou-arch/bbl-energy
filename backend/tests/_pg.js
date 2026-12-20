@@ -7,6 +7,10 @@ process.env.ENV_FILE = 'aucun';
 const { execFileSync } = require('node:child_process');
 const path = require('node:path');
 const ROOT = path.resolve(__dirname, '..', '..'); // racine du projet
+/* dossiers temporaires des tests (bbl-…) : supprimés à la fin du fichier de test, même s'il échoue (sinon ils s'accumulent dans %TEMP%) */
+{ const fs = require('node:fs'), os = require('node:os'); const made = []; const mk = fs.mkdtempSync;
+  fs.mkdtempSync = function (prefix, opts) { const d = mk.call(fs, prefix, opts); if (path.basename(String(prefix)).startsWith('bbl-') && path.dirname(String(prefix)) === os.tmpdir()) made.push(d); return d; };
+  process.on('exit', () => { for (const d of made) { try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch (e) { /* fichier encore verrouillé (Windows) : laissé */ } } }); }
 // seule TEST_DATABASE_URL peut venir du fichier backend/.env (base de test du poste)
 if (!process.env.TEST_DATABASE_URL) { try { const v = require('node:util').parseEnv(require('node:fs').readFileSync(path.join(__dirname, '..', '.env'), 'utf8')).TEST_DATABASE_URL; if (v) process.env.TEST_DATABASE_URL = v; } catch (e) { /* pas de fichier .env */ } }
 const DATABASE_URL = process.env.TEST_DATABASE_URL || 'postgres://postgres@localhost:5432/bbl_test';

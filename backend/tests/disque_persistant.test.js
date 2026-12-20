@@ -40,4 +40,5 @@ test('recette gratuite déclarée (STORAGE_MODE=temporaire) : non concernée par
   const tmp = path.join(os.tmpdir(), 'bbl-recette-tmp-' + Date.now()); const port = String(25900 + Math.floor(Math.random() * 90));
   const s = await start(baseEnv({ RENDER: 'true', DATA_DIR: tmp, PORT: port, STORAGE_MODE: 'temporaire', APP_ENV: 'recette', AUTO_INIT_DEMO: '1' }));
   assert.ok(!s.dead, 'démarrage'); assert.equal(s.health.storage, 'temporaire'); await stop(s);
+  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); // dossier créé par le serveur lui-même
 });
