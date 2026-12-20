@@ -6,6 +6,5 @@ node_modules
 !**/.env.exemple
 **/data
 frontend/dist
-original
 docs
 *.log

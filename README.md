@@ -49,6 +49,3 @@ npm start                              # http://localhost:8080
 - `docs/RAPPORT_CONFORMITE_V7.md` — tableau de conformité V7.0, anomalies corrigées, arbitrages, limites, étapes avant production.
 - `docs/GUIDE_UTILISATEUR.md` — guide par profil.
 - `docs/DROITS_GESTIONNAIRES.md` — droits des gestionnaires : audit, matrice, tests, vérification manuelle.
-- `docs/RAPPORT_CORRECTIONS.md` — audit et corrections v6 → v7 (mission précédente).
-
-L'application d'origine (v6) est conservée sans modification dans `original/`.
