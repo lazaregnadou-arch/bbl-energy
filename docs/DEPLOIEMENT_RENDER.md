@@ -90,6 +90,9 @@ Publication et déploiement :
 | Sessions de connexion | dans la base | un redémarrage ne déconnecte personne |
 
 Aucune écriture n’a lieu hors de `DATA_DIR`, sauf l’interface construite par `npm run build` (`frontend/dist`), reconstruite à chaque déploiement.
+
+Réglages de l'interface (facultatifs) : le fichier `frontend/.env` n'est pas publié sur GitHub ; sur Render, ajouter les variables `BBL_…`
+(`BBL_SYNC_SECONDS`, `BBL_APP_TITLE`…, voir `frontend/.env.exemple`) dans **Environment** : elles sont lues pendant le *Build*, donc relancer un déploiement après modification.
 Ces sauvegardes sont sur le **même disque** que la base : organisez en plus une copie hors site (`docs/SAUVEGARDE_RESTAURATION.md`, § 3).
 
 ## 7. Publier sur GitHub — uniquement sur autorisation explicite

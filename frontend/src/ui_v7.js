@@ -9,7 +9,7 @@ function act7() { return MODE === 'server' ? { role: ME.role, ref: ME.ref } : lo
 var visLbl = function (st) { return { bon: 'Bon', moyen: 'Moyen', 'dégradé': 'Dégradé', non: 'Aucune visibilité', ne: 'Non évalué' }[st] || st; };
 var naPct = function (x) { return x == null ? 'Non applicable' : String(x).replace('.', ',') + ' %'; };
 var sumF = function (o, f) { return Object.keys(o || {}).reduce(function (a, k) { return a + (o[k][f] || 0); }, 0); };
-function photoLink(id, lbl) { return id && MODE === 'server' ? '<a class="chip n" href="api/photo/' + esc(id) + '" target="_blank" rel="noopener">' + (lbl || 'photo') + '</a>' : ''; }
+function photoLink(id, lbl) { return id && MODE === 'server' ? '<a class="chip n" href="' + API + 'photo/' + esc(id) + '" target="_blank" rel="noopener">' + (lbl || 'photo') + '</a>' : ''; }
 /* impression / export PDF : document propre ouvert dans une fenêtre, « Enregistrer au format PDF » du navigateur */
 function printDoc(title, html) {
   var w = window.open('', '_blank'); if (!w) return toast('Autorisez les fenêtres pour imprimer / exporter en PDF.');
@@ -265,8 +265,8 @@ function gestFilters(c) { if (!c.senior) return ''; var f = UI.gf = UI.gf || {};
     '<div><label class="f" for="gf_pf">Gestionnaire / portefeuille</label><select id="gf_pf" class="inp" data-ch="gf" data-x="pf"><option value="">Tous</option>' + (S.portfolios || []).map(function (p) { var g = S.users.filter(function (u) { return u.role === 'GEST' && u.pf === p.id; }).map(function (u) { return u.name; }).join(', '); return '<option value="' + p.id + '"' + (f.pf === p.id ? ' selected' : '') + '>' + esc(p.name + (g ? ' — ' + g : ' — sans gestionnaire')) + '</option>'; }).join('') + '<option value="-"' + (f.pf === '-' ? ' selected' : '') + '>Structures sans portefeuille</option></select></div></div></div>'; }
 function exportLinks(c) {
   if (MODE !== 'server') return '<button class="btn line" data-a="gcsv">Export Excel (CSV) de mon périmètre</button>';
-  return (c.senior ? '<a class="btn line" href="api/export/national.csv" download>Export national (Excel / CSV)</a>' + (S.portfolios || []).map(function (p) { return '<a class="btn line mt8" href="api/export/portefeuille-' + esc(p.id) + '.csv" download>Export portefeuille ' + esc(p.name) + '</a>'; }).join('')
-    : c.pf ? '<a class="btn line" href="api/export/portefeuille-' + esc(c.pf.id) + '.csv" download>Export de mon portefeuille (Excel / CSV)</a>' : '');
+  return (c.senior ? '<a class="btn line" href="' + API + 'export/national.csv" download>Export national (Excel / CSV)</a>' + (S.portfolios || []).map(function (p) { return '<a class="btn line mt8" href="' + API + 'export/portefeuille-' + esc(p.id) + '.csv" download>Export portefeuille ' + esc(p.name) + '</a>'; }).join('')
+    : c.pf ? '<a class="btn line" href="' + API + 'export/portefeuille-' + esc(c.pf.id) + '.csv" download>Export de mon portefeuille (Excel / CSV)</a>' : '');
 }
 function vGest() {
   var c = gestCtx(); var tabs = [['dash', 'Tableau de bord'], ['actors', 'Acteurs'], ['sales', 'Ventes & livraisons'], ['stock', 'Stocks'], ['fin', 'Finances'], ['hours', 'Horaires'], ['rpt', 'Rapports']];

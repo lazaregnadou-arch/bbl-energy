@@ -63,9 +63,10 @@ async function run(cmd, payload, opts) {
 function setBusy(b) { SV.busy = b; document.body.classList.toggle('busy', b); }
 
 /* ---------- API serveur ---------- */
+var API = CONFIG.apiUrl; // chemin de l'API (frontend/.env : BBL_API_URL)
 async function api(path, body, method) {
   var r;
-  try { r = await fetch('api/' + path, { method: method || (body ? 'POST' : 'GET'), headers: body ? { 'Content-Type': 'application/json', 'X-BBL': '1' } : { 'X-BBL': '1' }, body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin', cache: 'no-store' }); }
+  try { r = await fetch(API + path, { method: method || (body ? 'POST' : 'GET'), headers: body ? { 'Content-Type': 'application/json', 'X-BBL': '1' } : { 'X-BBL': '1' }, body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin', cache: 'no-store' }); }
   catch (e) { SV.online = false; renderTop(); var er = new Error('Serveur injoignable : vérifiez la connexion réseau. Aucune donnée n’a été modifiée.'); er.offline = true; throw er; }
   if (!SV.online) { SV.online = true; renderTop(); }
   if (r.status === 401 && path !== 'login') { ME = null; renderLogin('Session expirée : reconnectez-vous.'); var ea = new Error('Session expirée'); ea.auth = true; throw ea; }
@@ -186,7 +187,7 @@ function getGPS() {
     if (!('geolocation' in navigator)) return res({ err: 'Géolocalisation non disponible sur cet appareil' });
     if (!window.isSecureContext) return res({ err: 'GPS bloqué : l’application doit être ouverte en HTTPS' });
     navigator.geolocation.getCurrentPosition(function (p) { res({ lat: +p.coords.latitude.toFixed(6), lng: +p.coords.longitude.toFixed(6), acc: Math.round(p.coords.accuracy), at: Date.now() }); },
-      function (e) { res({ err: e.code === 1 ? 'Autorisation GPS refusée' : e.code === 3 ? 'GPS : délai dépassé' : 'Position indisponible' }); }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 30000 });
+      function (e) { res({ err: e.code === 1 ? 'Autorisation GPS refusée' : e.code === 3 ? 'GPS : délai dépassé' : 'Position indisponible' }); }, { enableHighAccuracy: true, timeout: CONFIG.gpsTimeoutSeconds * 1000, maximumAge: 30000 });
   });
 }
 
@@ -305,7 +306,7 @@ function defSheet(id) {
     '<table class="tbl mt12"><tr><td class="muted">Produit</td><td>' + esc(P(d.sku).name) + '</td></tr><tr><td class="muted">Quantité</td><td>' + packs(d.units, d.sku) + ' (' + d.units + ' unités)</td></tr>' +
     '<tr><td class="muted">Lot</td><td>' + esc(d.lot || 'non disponible') + '</td></tr><tr><td class="muted">Constatation</td><td>' + dt(d.seen) + (d.by ? ' · ' + esc(d.by) : '') + '</td></tr><tr><td class="muted">Détenteur</td><td>' + esc(locName(d.loc)) + '</td></tr>' +
     '<tr><td class="muted">Lieu de stockage</td><td>' + esc(d.place) + '</td></tr><tr><td class="muted">Origine</td><td>' + esc(d.origin) + '</td></tr><tr><td class="muted">Motif</td><td>' + esc(d.motif) + '</td></tr>' +
-    '<tr><td class="muted">Photos</td><td>' + (d.photoId && MODE === 'server' ? '<a href="api/photo/' + esc(d.photoId) + '" target="_blank" rel="noopener"><img src="api/photo/' + esc(d.photoId) + '" alt="Photo justificative" style="max-width:160px;border-radius:8px"></a>' : d.photo ? '✅ jointe(s)' + (MODE === 'local' ? ' <span class="xs muted">(non conservée en mode local)</span>' : '') : '—') + '</td></tr>' + (d.obs ? '<tr><td class="muted">Observations</td><td>' + esc(d.obs) + '</td></tr>' : '') +
+    '<tr><td class="muted">Photos</td><td>' + (d.photoId && MODE === 'server' ? '<a href="' + API + 'photo/' + esc(d.photoId) + '" target="_blank" rel="noopener"><img src="' + API + 'photo/' + esc(d.photoId) + '" alt="Photo justificative" style="max-width:160px;border-radius:8px"></a>' : d.photo ? '✅ jointe(s)' + (MODE === 'local' ? ' <span class="xs muted">(non conservée en mode local)</span>' : '') : '—') + '</td></tr>' + (d.obs ? '<tr><td class="muted">Observations</td><td>' + esc(d.obs) + '</td></tr>' : '') +
     '<tr><td class="muted">Valeur concernée</td><td><b>' + fmt(defValue(d)) + '</b></td></tr>' + (d.lost ? '<tr><td class="muted">Perte définitive</td><td style="color:#B83227">' + fmt(defValue(d)) + '</td></tr>' : '') + (d.replaced ? '<tr><td class="muted">Remplacé</td><td>' + packs(d.replaced, d.sku) + '</td></tr>' : '') + (d.avoir ? '<tr><td class="muted">Impact créance</td><td>avoir ' + fmt(d.avoir) + ' (imputé)</td></tr>' : '') + '</table>' +
     '<div class="sec-t">Historique</div><div class="list">' + d.hist.map(function (h) { return '<div class="it" style="padding:6px 0"><div class="small" style="flex:1">' + esc(h.what) + '<div class="xs muted">' + dt(h.ts) + '</div></div></div>'; }).join('') + '</div>' +
     (['en quarantaine', 'expertise'].indexOf(d.status) >= 0 ? (canValidate() ? '<label class="f" for="df_d">Décision du manager</label><select id="df_d" class="inp">' + decs.map(function (k) { return '<option value="' + k + '">' + DEC[k] + '</option>'; }).join('') + '</select>' +
@@ -524,7 +525,7 @@ function pdvSheet(id) {
     '<tr><td class="muted">Téléphone</td><td>' + esc(p.phone) + '</td></tr>' +
     '<tr><td class="muted">GPS</td><td>' + (p.lat != null ? p.lat.toFixed(5) + ', ' + p.lng.toFixed(5) + (p.gpsAcc ? ' (±' + p.gpsAcc + ' m)' : '') + ' · <a href="https://www.google.com/maps?q=' + p.lat + ',' + p.lng + '" target="_blank" rel="noopener">Itinéraire</a>' : p.demoPos ? 'position fictive (démo)' : 'non enregistré — sera fixé à la prochaine visite géolocalisée') + '</td></tr><tr><td class="muted">Fréquence d’achat</td><td>' + sales.filter(function (s) { return now() - s.ts < 30 * DAY; }).length + ' achat(s) sur 30 j</td></tr></table>' +
     '<div class="sec-t">Historique d’achat</div><div class="list">' + (sales.slice(0, 5).map(function (s) { return '<div class="it" style="padding:7px 0"><div class="small" style="flex:1">' + dt(s.ts) + ' · ' + s.lines.map(function (l) { return P(l.sku).short + ' ' + packs(l.units, l.sku); }).join(', ') + (s.deliv ? '<div class="xs muted">livraison ' + esc(s.deliv) + '</div>' : '') + '</div><b class="small">' + fmt(s.amount) + '</b></div>'; }).join('') || '<div class="small muted">Aucun achat</div>') + '</div>' +
-    '<div class="sec-t">Visites</div><div class="list">' + (vis.slice(0, 4).map(function (v) { return '<div class="it" style="padding:7px 0"><div class="small" style="flex:1">' + dt(v.ts) + ' · ' + esc(uname(v.by)) + '<div class="xs muted">' + esc(v.result) + (v.flags && v.flags.length ? ' · à vérifier : ' + esc(v.flags.join(', ')) : '') + (v.gps && v.gps.dist != null ? ' · ' + v.gps.dist + ' m du PDV' : '') + '</div></div>' + (v.photoId && MODE === 'server' ? '<a class="chip n" href="api/photo/' + esc(v.photoId) + '" target="_blank" rel="noopener">photo</a>' : '') + '</div>'; }).join('') || '<div class="small muted">Aucune visite</div>') + '</div>';
+    '<div class="sec-t">Visites</div><div class="list">' + (vis.slice(0, 4).map(function (v) { return '<div class="it" style="padding:7px 0"><div class="small" style="flex:1">' + dt(v.ts) + ' · ' + esc(uname(v.by)) + '<div class="xs muted">' + esc(v.result) + (v.flags && v.flags.length ? ' · à vérifier : ' + esc(v.flags.join(', ')) : '') + (v.gps && v.gps.dist != null ? ' · ' + v.gps.dist + ' m du PDV' : '') + '</div></div>' + (v.photoId && MODE === 'server' ? '<a class="chip n" href="' + API + 'photo/' + esc(v.photoId) + '" target="_blank" rel="noopener">photo</a>' : '') + '</div>'; }).join('') || '<div class="small muted">Aucune visite</div>') + '</div>';
 }
 function mCap() {
   var rows = COMS().map(function (u) { return { n: u.name, id: u.id, k: kpis(function (v) { return v.by === u.id; }, 30), t: S.targets[u.id] || { visites: 0 } }; });
@@ -609,8 +610,8 @@ function parBackup() {
   var B = UI.bak;
   if (!B) { loadAdmin('bak'); return '<div class="card small muted">Chargement…</div>'; }
   return '<div class="card"><b class="small">Sauvegardes du serveur</b><div class="xs muted mt8">Base : ' + esc(B.db) + ' · version des données ' + B.v + ' · ' + B.commands + ' opérations journalisées · sauvegarde automatique toutes les ' + B.autoHours + ' h (conservées : ' + B.keep + ').</div>' +
-    '<a class="btn mt8" href="api/admin/backup" download>Télécharger une sauvegarde des données (JSON)</a>' +
-    '<a class="btn line mt8" href="api/admin/backup-db" download>Télécharger la copie intégrale de la base (photos, rapports et comptes compris)</a>' +
+    '<a class="btn mt8" href="' + API + 'admin/backup" download>Télécharger une sauvegarde des données (JSON)</a>' +
+    '<a class="btn line mt8" href="' + API + 'admin/backup-db" download>Télécharger la copie intégrale de la base (photos, rapports et comptes compris)</a>' +
     '<div class="xs muted mt8">Copies intégrales quotidiennes sur le serveur : ' + esc((B.dbBackups || []).slice(0, 3).join(', ') || 'aucune') + '</div>' +
     '<label class="btn line mt8" style="cursor:pointer">Restaurer depuis un fichier…<input type="file" accept="application/json,.json" class="hide" data-ch="srvrestore"></label>' +
     '<p class="xs muted mt8">Toute restauration crée une nouvelle version : l’état précédent reste récupérable.</p></div>' +
@@ -935,7 +936,7 @@ async function openSpace(stage) {
   catch (er) { if (er && er.auth) return; // session expirée : le formulaire de connexion est déjà affiché
     reportLoadError(stage, er); renderLoadError(er); }
 }
-function reportLoadError(stage, er) { try { fetch('api/client-error', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-BBL': '1' }, credentials: 'same-origin',
+function reportLoadError(stage, er) { try { fetch(API + 'client-error', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-BBL': '1' }, credentials: 'same-origin',
   body: JSON.stringify({ stage: stage, message: String((er && er.message) || er || '').slice(0, 220) + (er && er.stack ? ' @ ' + String(er.stack).split('\n').slice(1, 2).join('').trim().slice(0, 120) : '') }) }).catch(function () { }); } catch (x) { } }
 function renderLoadError(er) {
   closeSheet(); $('#topbar').innerHTML = ''; $('#topbar').classList.add('hide');
@@ -949,7 +950,7 @@ function renderLoadError(er) {
 }
 async function afterLogin() {
   $('#topbar').classList.remove('hide'); loadOutbox();
-  if (!SV.timer) SV.timer = setInterval(pull, 20000); // synchronisation automatique, quel que soit le mode de connexion
+  if (!SV.timer) SV.timer = setInterval(pull, CONFIG.syncSeconds * 1000); // synchronisation automatique, quel que soit le mode de connexion
   if (ME.mustChange) { await loadState(); render(); return sheet(pwSheet(true)); }
   await loadState(); render(); flushOutbox();
   try { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); } catch (e) { }
@@ -1184,14 +1185,14 @@ document.addEventListener('input', function (e) { var k = e.target.dataset && e.
 /* ============ Démarrage ============ */
 (async function boot() {
   var offlineBoot = false;
-  if (/^https?:/.test(location.protocol)) { try { var r = await fetch('api/health', { cache: 'no-store' }); var hj = r.ok ? await r.json() : {}; if (hj.app === 'bbl') { MODE = 'server'; SV.env = hj.env; SV.storage = hj.storage; if (hj.env === 'recette') document.title = 'RECETTE — ' + document.title; } }
+  if (/^https?:/.test(location.protocol)) { try { var r = await fetch(API + 'health', { cache: 'no-store' }); var hj = r.ok ? await r.json() : {}; if (hj.app === 'bbl') { MODE = 'server'; SV.env = hj.env; SV.storage = hj.storage; if (hj.env === 'recette') document.title = 'RECETTE — ' + document.title; } }
     catch (e) { try { var lm = JSON.parse(localStorage.getItem('bbl_last_me') || 'null'); if (lm && localStorage.getItem('bbl_cache_' + lm.login)) { MODE = 'server'; offlineBoot = lm; } } catch (x) { } } }
   if (MODE === 'server' && 'serviceWorker' in navigator && window.isSecureContext) { try { navigator.serviceWorker.register('sw.js'); } catch (e) { } }
   if (offlineBoot) { // ouverture sans réseau : dernière copie des données de CET utilisateur, opérations terrain mises en file d'attente
     document.body.classList.add('srv'); ME = offlineBoot; SV.online = false; loadOutbox(); var c = JSON.parse(localStorage.getItem('bbl_cache_' + ME.login));
     bindState(c.state); SV.v = c.v; SV.idx = c.idx || null; SV.scope = c.scope || ''; SV.lim = c.lim || {}; S.role = ME.role; S.session = { com: ME.role === 'commercial' ? ME.ref : null, org: ME.role === 'distributeur' ? ME.ref : null, partner: ME.role === 'partenaire' ? ME.ref : null, pdv: ME.role === 'pdv' ? ME.ref : null, cdi: ME.role === 'cdi' ? ME.ref : null };
     render(); toast('Hors connexion : données du ' + dt(c.ts) + '. Les visites seront envoyées au retour du réseau.');
-    var retry = setInterval(async function () { try { var me = await api('me'); if (me && me.user) { clearInterval(retry); ME = me.user; await afterLogin(); } else if (me) { clearInterval(retry); ME = null; renderLogin(); } } catch (e) { } }, 15000);
+    var retry = setInterval(async function () { try { var me = await api('me'); if (me && me.user) { clearInterval(retry); ME = me.user; await afterLogin(); } else if (me) { clearInterval(retry); ME = null; renderLogin(); } } catch (e) { } }, CONFIG.retrySeconds * 1000);
     return;
   }
   if (MODE === 'server') {

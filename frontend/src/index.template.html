@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>BBL Energy — Application commerciale</title>
+<title>{{TITLE}}</title>
 <meta name="theme-color" content="#1D1D22">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -22,6 +22,7 @@
 <noscript><div style="padding:20px;color:#fff">JavaScript doit être activé pour utiliser l’application BBL Energy.</div></noscript>
 <script>/* BBL ENERGY v{{VERSION}} — généré le {{DATE}} — ne pas modifier ce fichier : modifier frontend/src/ ou shared/engine.js puis lancer « npm run build » */
 var LOGO = '{{LOGO}}';
+var CONFIG = Object.freeze({{CONFIG}}); /* réglages publics : frontend/.env, lus par frontend/config.js à la construction */
 </script>
 <script>
 {{ENGINE}}

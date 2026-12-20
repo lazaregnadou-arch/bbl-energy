@@ -42,6 +42,24 @@ Copier `backend/.env.exemple` en **`backend/.env`** et renseigner au minimum
 - Autre fichier : `ENV_FILE=/chemin/fichier.env` ; aucun fichier : `ENV_FILE=aucun`.
 - Chemins relatifs (`DATA_DIR`, `FRONTEND_DIST`) : par rapport au dossier `backend/`.
 
+### Configurer le frontend : fichier `frontend/.env` (facultatif)
+
+Copier `frontend/.env.exemple` en **`frontend/.env`** pour changer les réglages de l'interface, puis relancer `npm run build`
+(le serveur recharge la page tout seul). Sans ce fichier, les valeurs par défaut s'appliquent.
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `BBL_APP_TITLE` | BBL Energy — Application commerciale | titre de l'onglet |
+| `BBL_API_URL` | `api/` | chemin de l'API sur le même site, terminé par `api/` (ex. `/bbl/api/` derrière un proxy) |
+| `BBL_SYNC_SECONDS` | 20 | synchronisation automatique (5 à 600 s) |
+| `BBL_RETRY_SECONDS` | 15 | nouvelle tentative si le serveur est injoignable (5 à 600 s) |
+| `BBL_GPS_TIMEOUT_SECONDS` | 20 | délai maximal de la position GPS (5 à 120 s) |
+
+- Ces valeurs sont **écrites dans la page** : elles sont publiques. **Aucun secret** dans ce fichier (les secrets vont dans `backend/.env`).
+- Seules les variables `BBL_…` sont lues ; une valeur invalide arrête la construction avec un message clair.
+- Les variables d'environnement déjà définies (Render, Docker `--build-arg`, ligne de commande) sont prioritaires ;
+  autre fichier : `FRONTEND_ENV_FILE=/chemin/fichier.env` ; aucun fichier : `FRONTEND_ENV_FILE=aucun`.
+
 ## 2. Essai rapide sur un PC Windows
 
 1. Décompresser le dossier, par exemple dans `C:\BBL-Energy`. Installer PostgreSQL et créer la base (§ 1).

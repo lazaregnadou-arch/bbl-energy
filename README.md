@@ -14,13 +14,17 @@ frontend/           interface (page unique, fonctionne hors connexion, installab
   src/              ui.js, ui_v7.js, styles.css, index.template.html…
   public/           service worker, manifeste, icônes
   build.js          construit frontend/dist/ (BBL_Energy.html + fichiers publics)
+  config.js         lit frontend/.env à la construction (réglages publics : titre, chemin de l'API, délais)
+  .env.exemple      modèle → copier en frontend/.env (facultatif ; aucun secret : valeurs visibles dans la page)
 shared/             règles métier communes (engine.js) : exécutées par le backend, reprises par le frontend
   tests/            tests des règles métier (sans base)
 deploy/  docs/      déploiement (Docker, systemd, Caddy) et documentation
 ```
 
 Le backend ne génère aucune interface : il sert les fichiers construits par le frontend (`FRONTEND_DIST`, par défaut `frontend/dist`).
-Le frontend ne parle au backend que par l'API `/api/…`.
+Le frontend ne parle au backend que par l'API (`BBL_API_URL`, par défaut `api/`).
+Chaque partie a son fichier de configuration : `backend/.env` (secrets, base, serveur — lu au démarrage) et `frontend/.env`
+(réglages publics de l'interface — lus par `npm run build`, à relancer après modification).
 
 ## Démarrage
 
@@ -29,6 +33,7 @@ Prérequis : **Node.js ≥ 22.13** (https://nodejs.org) et, en mode serveur, **P
 ```bash
 npm ci --omit=dev                      # dépendances du backend (espaces de travail npm)
 cp backend/.env.exemple backend/.env   # puis renseigner DATABASE_URL (Windows : copy backend\.env.exemple backend\.env)
+cp frontend/.env.exemple frontend/.env # facultatif : réglages de l'interface (sinon valeurs par défaut)
 npm run build                          # construit le frontend (frontend/dist)
 npm run init:demo                      # base de démonstration (ou npm run init:prod : base de production vide)
 npm start                              # http://localhost:8080

@@ -1,10 +1,12 @@
 /* ============ BBL ENERGY — CONSTRUCTION DU FRONTEND ============
    Assemble l'interface en un seul fichier HTML autonome et copie les fichiers publics dans frontend/dist/ :
      BBL_Energy.html (interface + moteur partagé shared/engine.js), sw.js, manifest.webmanifest, icônes.
-   Usage : npm run build (racine) ou node frontend/build.js.
+   Usage : npm run build (racine) ou node frontend/build.js. Réglages publics : frontend/.env (voir frontend/config.js).
    Le fichier BBL_Energy.html s'ouvre aussi seul dans Chrome ou Edge (démonstration sans serveur, données sur l'appareil). */
 'use strict';
 const fs = require('fs'), path = require('path');
+const { loadConfig } = require('./config.js');
+let CFG; try { CFG = loadConfig(); } catch (e) { console.error(e.message); process.exit(1); }
 const SRC = path.join(__dirname, 'src'), PUB = path.join(__dirname, 'public'), DIST = path.join(__dirname, 'dist');
 const A = f => fs.readFileSync(path.join(SRC, f), 'utf8');
 const engine = fs.readFileSync(path.join(__dirname, '..', 'shared', 'engine.js'), 'utf8'), ui0 = A('ui.js'), ui7 = A('ui_v7.js');
@@ -15,6 +17,8 @@ const version = (engine.match(/ENGINE_VERSION = (\d+)/) || [])[1] || '?';
 for (const [n, src] of [['engine.js', engine], ['ui.js', ui]]) { try { new Function(src); } catch (e) { console.error('Erreur de syntaxe dans ' + n + ' : ' + e.message); process.exit(1); } }
 if (/<\/script/i.test(engine + ui)) { console.error('Séquence </script interdite dans le code'); process.exit(1); }
 const html = A('index.template.html')
+  .replace('{{TITLE}}', () => CFG.config.appTitle)
+  .replace('{{CONFIG}}', () => JSON.stringify(CFG.config))
   .replace('{{ICONS}}', () => A('head_icons.html'))
   .replace('{{CSS}}', () => A('styles.css'))
   .replace('{{LOGO}}', () => A('logo.b64.txt').trim())
@@ -25,4 +29,4 @@ fs.mkdirSync(DIST, { recursive: true });
 for (const f of ['sw.js', 'manifest.webmanifest']) fs.copyFileSync(path.join(PUB, f), path.join(DIST, f));
 for (const f of fs.readdirSync(path.join(PUB, 'pwa'))) fs.copyFileSync(path.join(PUB, 'pwa', f), path.join(DIST, f));
 fs.writeFileSync(path.join(DIST, 'BBL_Energy.html'), html);
-console.log('frontend/dist/BBL_Energy.html généré (' + Math.round(html.length / 1024) + ' Ko, moteur v' + version + ')');
+console.log('frontend/dist/BBL_Energy.html généré (' + Math.round(html.length / 1024) + ' Ko, moteur v' + version + ', configuration ' + (CFG.file ? path.relative(path.join(__dirname, '..'), CFG.file) : 'par défaut') + ')');
